@@ -1,0 +1,24 @@
+com.fitsera.workoutlive
+drawable wl_bg_done
+drawable wl_bg_pill
+drawable wl_bg_stepper
+drawable wl_ic_check
+drawable wl_ic_next
+drawable wl_ic_stat
+id wl_chip
+id wl_controls
+id wl_done
+id wl_next
+id wl_reps_label
+id wl_reps_minus
+id wl_reps_plus
+id wl_reps_value
+id wl_sub
+id wl_timer
+id wl_title
+id wl_weight_label
+id wl_weight_minus
+id wl_weight_plus
+id wl_weight_value
+layout wl_notification_big
+layout wl_notification_small

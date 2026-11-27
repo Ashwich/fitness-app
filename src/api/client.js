@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { ENV } from '../config/env';
-import { getToken } from '../storage/tokenStorage';
+import { getToken, saveToken } from '../storage/tokenStorage';
 
 let authToken = null;
 
@@ -12,6 +12,33 @@ export const apiClient = axios.create({
   baseURL: ENV.USERS_SERVICE_URL,
   timeout: 12000,
 });
+
+/**
+ * Sessions never time out on their own: app tokens are short-lived, so when one has
+ * expired we swap it for a fresh one (POST /auth/refresh) and retry. Only an explicit
+ * log out — or the account being deleted — ends a session.
+ */
+let refreshing = null;
+export function refreshSession() {
+  if (!refreshing) {
+    refreshing = (async () => {
+      const current = (await getToken().catch(() => null)) || authToken;
+      if (!current) return null;
+      const res = await axios.post(`${ENV.USERS_SERVICE_URL}/auth/refresh`, null, {
+        headers: { Authorization: `Bearer ${current}` },
+        timeout: 12000,
+      });
+      const next = res?.data?.token;
+      if (!next) return null;
+      authToken = next;
+      await saveToken(next).catch(() => {});
+      return next;
+    })().finally(() => {
+      refreshing = null;
+    });
+  }
+  return refreshing;
+}
 
 // Request interceptor - log requests in development
 apiClient.interceptors.request.use(
@@ -115,7 +142,21 @@ apiClient.interceptors.response.use(
     }
     return response;
   },
-  (error) => {
+  async (error) => {
+    const cfg = error.config;
+    const url = String(cfg?.url || '');
+    if (error.response?.status === 401 && cfg && !cfg._retried && !url.includes('/auth/')) {
+      cfg._retried = true;
+      try {
+        const next = await refreshSession();
+        if (next) {
+          cfg.headers = { ...(cfg.headers || {}), Authorization: `Bearer ${next}` };
+          return apiClient(cfg);
+        }
+      } catch {
+        // fall through with the original error
+      }
+    }
     if (__DEV__) {
       // Soft-expected 404s (no data yet) — log as info, not error
       const status = error.response?.status;

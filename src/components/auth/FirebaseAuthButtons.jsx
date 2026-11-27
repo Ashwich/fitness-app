@@ -1,13 +1,6 @@
-import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  ActivityIndicator,
-} from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import { useAuth } from '../../context/AuthContext';
 import {
   isFirebaseNativeReady,
@@ -18,410 +11,243 @@ import {
   formatFirebaseAuthError,
 } from '../../services/firebaseAuthService';
 import { getReadableError } from '../../utils/apiError';
+import { Button, ErrorBox, Heading, Screen, TopBar, Txt } from '../ui';
 import { colors, FONT_FAMILY } from '../../theme/opengym';
 
-const GREEN = colors.accent;
+const GoogleG = () => (
+  <Svg width={20} height={20} viewBox="0 0 48 48">
+    <Path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+    <Path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+    <Path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+    <Path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+  </Svg>
+);
+
+const pretty = (e164) => (e164 ? e164.replace(/^\+91(\d{5})(\d{5})$/, '+91 $1 $2') : '');
+const isFullNumber = (t) => {
+  const d = t.replace(/\D/g, '');
+  return d.length === 10 || (d.length === 12 && d.startsWith('91'));
+};
 
 /**
- * Phone OTP + Google sign-in.
- * - Native build: Firebase OTP / Google
- * - Expo Go: phone-only dev login (Google requires native build)
+ * The whole sign-in flow: choose → phone → code. Phone OTP and Google on a native
+ * build; phone-only dev login in Expo Go. One account per person: the server matches
+ * the phone or email to an existing account before creating a new one.
  */
-export default function FirebaseAuthButtons() {
+export default function FirebaseAuthButtons({ onExit }) {
   const { loginWithFirebase, loginWithDevPhone } = useAuth();
-  const [mode, setMode] = useState('choose'); // choose | phone | google
+  const [step, setStep] = useState('choose'); // choose | phone | code
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [confirmation, setConfirmation] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(null); // 'google' | 'phone' | 'code'
   const [error, setError] = useState('');
 
   const firebaseReady = isFirebaseNativeReady();
-  const useDevPhone = !firebaseReady;
+  const devLogin = !firebaseReady;
+  const sendingRef = useRef(false);
+  const sendRef = useRef(null);
+  const verifyRef = useRef(null);
 
-  const finishWithIdToken = async (idToken, { fromGoogle = false } = {}) => {
-    const result = await loginWithFirebase(idToken, { fromGoogle });
-    if (!result.success) {
-      setError(result.error || 'Authentication failed');
-    }
-    return result;
+  const go = (next) => {
+    setError('');
+    setStep(next);
   };
 
-  const handleDevContinue = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const e164 = normalizePhoneToE164(phone);
-      if (!e164) {
-        setError('Enter a valid 10-digit Indian mobile number');
-        return;
-      }
-      const result = await loginWithDevPhone(e164);
-      if (!result.success) {
-        setError(result.error || 'Could not sign in with this number');
-      }
-    } catch (err) {
-      setError(getReadableError(err));
-    } finally {
-      setLoading(false);
+  const sendCode = async (typed) => {
+    if (sendingRef.current) return;
+    const e164 = normalizePhoneToE164(typeof typed === 'string' ? typed : phone);
+    if (!e164) {
+      setError('Enter a 10-digit mobile number');
+      return;
     }
-  };
-
-  const handleSendOtp = async () => {
-    setLoading(true);
+    sendingRef.current = true;
+    setLoading('phone');
     setError('');
     try {
-      const e164 = normalizePhoneToE164(phone);
-      if (!e164) {
-        setError('Enter a valid 10-digit Indian mobile number');
-        setLoading(false);
+      if (devLogin) {
+        const result = await loginWithDevPhone(e164);
+        if (!result.success) setError(result.error || 'Could not sign in with this number');
         return;
       }
-      const conf = await sendPhoneOtp(e164);
-      setConfirmation(conf);
-    } catch (err) {
-      setError(formatFirebaseAuthError(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyOtp = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      if (!confirmation) {
-        setError('Request an OTP first');
-        setLoading(false);
-        return;
-      }
-      const { idToken } = await confirmPhoneOtp(confirmation, otp);
-      await finishWithIdToken(idToken, { fromGoogle: false });
-      setConfirmation(null);
+      setConfirmation(await sendPhoneOtp(e164));
       setOtp('');
+      setStep('code');
     } catch (err) {
-      setError(formatFirebaseAuthError(err));
+      setError(devLogin ? getReadableError(err) : formatFirebaseAuthError(err));
     } finally {
-      setLoading(false);
+      sendingRef.current = false;
+      setLoading(null);
     }
   };
 
-  const handleGoogle = async () => {
-    setLoading(true);
+  const verify = async (typed) => {
+    const code = typeof typed === 'string' ? typed : otp;
+    if (code.length < 6 || !confirmation) return;
+    setLoading('code');
+    setError('');
+    try {
+      const { idToken } = await confirmPhoneOtp(confirmation, code);
+      const result = await loginWithFirebase(idToken, { fromGoogle: false });
+      if (!result.success) setError(result.error || 'Could not sign in');
+    } catch (err) {
+      setError(formatFirebaseAuthError(err));
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  sendRef.current = sendCode;
+  verifyRef.current = verify;
+
+  const google = async () => {
+    setLoading('google');
     setError('');
     try {
       if (!firebaseReady) {
-        setError('Google Sign-In needs a native build (not Expo Go). Use phone for now, or run: npx expo run:android');
+        setError('Google sign-in needs the installed app, not Expo Go.');
         return;
       }
       const { idToken } = await signInWithGoogle();
-      await finishWithIdToken(idToken, { fromGoogle: true });
+      const result = await loginWithFirebase(idToken, { fromGoogle: true });
+      if (!result.success) setError(result.error || 'Could not sign in');
     } catch (err) {
       setError(formatFirebaseAuthError(err) || getReadableError(err));
     } finally {
-      setLoading(false);
+      setLoading(null);
     }
   };
 
-  const ErrorBox = error ? (
-    <View style={styles.errorBox}>
-      <Ionicons name="alert-circle" size={18} color={colors.red} />
-      <Text style={styles.errorText}>{error}</Text>
-    </View>
-  ) : null;
-
-  if (mode === 'choose') {
-    return (
-      <View style={styles.wrap}>
-
-        <TouchableOpacity
-          style={[styles.methodBtn, styles.phoneMethod]}
-          onPress={() => {
-            setMode('phone');
-            setError('');
-          }}
-          activeOpacity={0.85}
-        >
-          <Ionicons name="call" size={22} color={colors.onAccent} />
-          <View style={styles.methodTextWrap}>
-            <Text style={styles.methodTitle}>Continue with phone</Text>
-            <Text style={styles.methodSub}>
-              {useDevPhone ? 'Dev login in Expo Go' : 'OTP verification'}
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color={colors.inkMuted} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.methodBtn, styles.googleMethod, loading && styles.disabled]}
-          onPress={handleGoogle}
-          disabled={loading}
-          activeOpacity={0.85}
-        >
-          {loading && mode === 'choose' ? (
-            <ActivityIndicator color={colors.label} />
-          ) : (
-            <>
-              <Ionicons name="logo-google" size={22} color={colors.label} />
-              <View style={styles.methodTextWrap}>
-                <Text style={[styles.methodTitle, styles.googleTitle]}>Continue with Google</Text>
-                <Text style={[styles.methodSub, styles.googleSub]}>
-                  {firebaseReady ? 'Then optional gym phone' : 'Requires native build'}
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={20} color={colors.label2} />
-            </>
-          )}
-        </TouchableOpacity>
-
-        {ErrorBox}
-      </View>
-    );
-  }
-
-  // Phone flow
-  if (useDevPhone) {
-    return (
-      <View style={styles.wrap}>
-        <TouchableOpacity style={styles.backRow} onPress={() => setMode('choose')}>
-          <Ionicons name="arrow-back" size={18} color={colors.label2} />
-          <Text style={styles.backText}>Other options</Text>
-        </TouchableOpacity>
-
-        <Text style={styles.lead}>
-          Expo Go testing: enter your gym member phone number. No OTP — you will
-          be signed in and synced if that number is on a gym roster.
-        </Text>
-
-        <View style={styles.panel}>
-          <Text style={styles.label}>Phone number</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="98765 43210"
-            placeholderTextColor={colors.label3}
-            keyboardType="phone-pad"
-            value={phone}
-            onChangeText={setPhone}
-            maxLength={14}
-            autoFocus
-          />
-          <TouchableOpacity
-            style={[styles.primaryBtn, loading && styles.disabled]}
-            onPress={handleDevContinue}
-            disabled={loading}
-          >
-            {loading ? (
-              <ActivityIndicator color={colors.onAccent} />
-            ) : (
-              <Text style={styles.primaryText}>Continue</Text>
-            )}
-          </TouchableOpacity>
-        </View>
-
-        <Text style={styles.devBanner}>
-          Dev login only (Expo Go). Real OTP & Google need a native build.
-        </Text>
-
-        {ErrorBox}
-      </View>
-    );
-  }
+  const back = step === 'choose' ? onExit : () => go(step === 'code' ? 'phone' : 'choose');
 
   return (
-    <View style={styles.wrap}>
-      <TouchableOpacity
-        style={styles.backRow}
-        onPress={() => {
-          setMode('choose');
-          setConfirmation(null);
-          setOtp('');
-          setError('');
-        }}
-      >
-        <Ionicons name="arrow-back" size={18} color={colors.label2} />
-        <Text style={styles.backText}>Other options</Text>
-      </TouchableOpacity>
+    <Screen header={<TopBar onBack={back} />}>
+      {step === 'choose' ? (
+        <>
+          <Heading title="Sign in" subtitle="New or returning — it's the same step." />
+          <View style={styles.stack}>
+            <Button title="Continue with phone" onPress={() => go('phone')} />
+            <Pressable
+              onPress={google}
+              disabled={!!loading}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Google"
+              style={({ pressed }) => [styles.googleBtn, pressed && { opacity: 0.85 }]}
+            >
+              {loading === 'google' ? (
+                <ActivityIndicator color={colors.label} />
+              ) : (
+                <>
+                  <GoogleG />
+                  <Txt style={styles.googleText}>Continue with Google</Txt>
+                </>
+              )}
+            </Pressable>
+          </View>
+        </>
+      ) : null}
 
-      <Text style={styles.lead}>
-        Enter your phone number. We will send an OTP — new users are registered
-        automatically; existing users are signed in.
-      </Text>
-
-      {!confirmation ? (
-        <View style={styles.panel}>
-          <Text style={styles.label}>Phone number</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="98765 43210"
-            placeholderTextColor={colors.label3}
-            keyboardType="phone-pad"
-            value={phone}
-            onChangeText={setPhone}
-            maxLength={14}
-            autoFocus
+      {step === 'phone' ? (
+        <>
+          <Heading
+            title="Your number"
+            subtitle={devLogin ? 'Dev login — no code needed.' : "We'll text you a code."}
           />
-          <TouchableOpacity
-            style={[styles.primaryBtn, loading && styles.disabled]}
-            onPress={handleSendOtp}
-            disabled={loading}
-          >
-            {loading ? (
-              <ActivityIndicator color={colors.onAccent} />
-            ) : (
-              <Text style={styles.primaryText}>Send OTP</Text>
-            )}
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <View style={styles.panel}>
-          <Text style={styles.label}>Enter OTP sent to {phone}</Text>
+          <View style={styles.phoneField}>
+            <Txt style={styles.prefix}>+91</Txt>
+            <View style={styles.divider} />
+            <TextInput
+              style={styles.phoneInput}
+              placeholder="98765 43210"
+              placeholderTextColor={colors.label3}
+              keyboardType="phone-pad"
+              textContentType="telephoneNumber"
+              autoComplete="tel"
+              value={phone}
+              maxLength={14}
+              autoFocus
+              returnKeyType="send"
+              onSubmitEditing={() => sendCode()}
+              onChangeText={(t) => {
+                setPhone(t);
+                // phone-pad has no return key on iOS: send as soon as a full number is in.
+                if (!loading && isFullNumber(t)) setTimeout(() => sendRef.current?.(t), 0);
+              }}
+              accessibilityLabel="Phone number"
+            />
+          </View>
+          <Button
+            title={devLogin ? 'Continue' : 'Send code'}
+            loading={loading === 'phone'}
+            disabled={!isFullNumber(phone)}
+            onPress={() => sendCode()}
+          />
+        </>
+      ) : null}
+
+      {step === 'code' ? (
+        <>
+          <Heading title="Enter the code" subtitle={`Sent to ${pretty(normalizePhoneToE164(phone))}`} />
           <TextInput
-            style={styles.input}
-            placeholder="6-digit OTP"
-            placeholderTextColor={colors.label3}
+            style={styles.codeInput}
+            placeholder="••••••"
+            placeholderTextColor={colors.label4}
             keyboardType="number-pad"
+            textContentType="oneTimeCode"
+            autoComplete="sms-otp"
             value={otp}
-            onChangeText={setOtp}
             maxLength={6}
             autoFocus
+            onChangeText={(t) => {
+              const c = t.replace(/\D/g, '');
+              setOtp(c);
+              if (c.length === 6 && !loading) setTimeout(() => verifyRef.current?.(c), 0);
+            }}
+            accessibilityLabel="6-digit code"
           />
-          <View style={styles.row}>
-            <TouchableOpacity
-              style={[styles.primaryBtn, loading && styles.disabled]}
-              onPress={handleVerifyOtp}
-              disabled={loading}
-            >
-              {loading ? (
-                <ActivityIndicator color={colors.onAccent} />
-              ) : (
-                <Text style={styles.primaryText}>Verify & continue</Text>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.cancelBtn}
-              onPress={() => {
-                setConfirmation(null);
-                setOtp('');
-                setError('');
-              }}
-            >
-              <Text style={styles.cancelText}>Change number</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      )}
+          <Button title="Verify" loading={loading === 'code'} disabled={otp.length < 6} onPress={() => verify()} />
+          <Button title="Resend code" variant="ghost" height={44} disabled={!!loading} onPress={() => sendCode()} />
+        </>
+      ) : null}
 
-      {ErrorBox}
-    </View>
+      <ErrorBox message={error} />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: 12, marginTop: 8 },
-  lead: {
-    fontFamily: FONT_FAMILY,
-    fontSize: 14,
-    lineHeight: 20,
-    color: colors.label2,
-    marginBottom: 4,
-  },
-  backRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 4,
-  },
-  backText: { fontFamily: FONT_FAMILY, fontSize: 14, color: colors.label2, fontWeight: '600' },
-  methodBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
+  stack: { gap: 10 },
+  googleBtn: {
+    height: 56,
     borderRadius: 18,
-  },
-  phoneMethod: {
-    backgroundColor: GREEN,
-  },
-  googleMethod: {
     backgroundColor: colors.surface,
-    borderWidth: 0,
-    borderColor: colors.sep,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
   },
-  methodTextWrap: { flex: 1 },
-  methodTitle: {
-    color: colors.onAccent,
-    fontWeight: '700',
-    fontFamily: FONT_FAMILY,
-    fontSize: 16,
-  },
-  methodSub: {
-    color: colors.inkMuted,
-    fontFamily: FONT_FAMILY,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  googleTitle: { color: colors.label },
-  googleSub: { color: colors.label2 },
-  devBanner: {
-    fontFamily: FONT_FAMILY,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.orange,
-    textAlign: 'center',
-  },
-  panel: {
+  googleText: { fontSize: 16, fontWeight: '600' },
+  phoneField: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 64,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 18,
     gap: 12,
-    padding: 18,
-    borderRadius: 20,
+  },
+  prefix: { fontSize: 18, fontWeight: '600' },
+  divider: { width: 1, height: 24, backgroundColor: colors.sep },
+  phoneInput: { flex: 1, height: 64, fontSize: 20, fontFamily: FONT_FAMILY, color: colors.label, letterSpacing: 0.5 },
+  codeInput: {
+    height: 72,
+    borderRadius: 18,
     backgroundColor: colors.surface,
-  },
-  label: {
+    textAlign: 'center',
+    fontSize: 30,
+    letterSpacing: 12,
     fontFamily: FONT_FAMILY,
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.label2,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: colors.sep,
-    borderRadius: 12,
-    backgroundColor: colors.surface2,
-    paddingHorizontal: 12,
-    paddingVertical: 14,
-    fontFamily: FONT_FAMILY,
-    fontSize: 16,
+    fontWeight: '600',
     color: colors.label,
   },
-  row: { flexDirection: 'row', gap: 8 },
-  primaryBtn: {
-    flex: 1,
-    backgroundColor: GREEN,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  primaryText: { color: colors.onAccent, fontWeight: '700', fontFamily: FONT_FAMILY, fontSize: 15 },
-  cancelBtn: {
-    borderWidth: 1,
-    borderColor: colors.sep,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    justifyContent: 'center',
-  },
-  cancelText: { color: colors.label2, fontWeight: '600', fontFamily: FONT_FAMILY, fontSize: 13 },
-  disabled: { opacity: 0.7 },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: colors.redSoft,
-    borderWidth: 1,
-    borderColor: colors.redSoft,
-  },
-  errorText: { flex: 1, fontFamily: FONT_FAMILY, fontSize: 13, color: colors.red },
 });

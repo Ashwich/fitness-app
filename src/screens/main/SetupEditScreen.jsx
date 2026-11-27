@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { Alert } from 'react-native';
 import { Button, ErrorBox, Loading, Screen, TopBar } from '../../components/ui';
 import { AboutYouForm, BodyForm, PlanForm, validateAbout } from '../../components/setup/SetupForms';
 import {
@@ -65,7 +65,7 @@ export default function SetupEditScreen({ navigation, route }) {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <>
       <Screen
         header={<TopBar onBack={() => navigation.goBack()} />}
         footer={state ? <Button title="Save" onPress={save} loading={saving} /> : null}
@@ -82,6 +82,6 @@ export default function SetupEditScreen({ navigation, route }) {
         ) : null}
         <ErrorBox message={error} />
       </Screen>
-    </KeyboardAvoidingView>
+    </>
   );
 }

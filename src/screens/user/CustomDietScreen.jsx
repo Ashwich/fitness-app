@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { Alert } from 'react-native';
 import { Button, ErrorBox, Field, Heading, Screen, TopBar } from '../../components/ui';
 import {
   CustomDietEditor,
@@ -41,7 +41,7 @@ export default function CustomDietScreen({ navigation }) {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <>
       <Screen
         header={<TopBar onBack={() => navigation.goBack()} title="My diet" />}
         footer={<Button title="Save diet" onPress={save} loading={saving} />}
@@ -57,6 +57,6 @@ export default function CustomDietScreen({ navigation }) {
         <CustomDietEditor value={diet} onChange={setDiet} />
         <ErrorBox message={error} />
       </Screen>
-    </KeyboardAvoidingView>
+    </>
   );
 }

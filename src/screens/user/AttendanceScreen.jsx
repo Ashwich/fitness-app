@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenContainer } from '../../components/ScreenContainer';
 import { scanQrCode } from '../../api/services/attendanceService';
 import { getReadableError } from '../../utils/apiError';
@@ -27,6 +28,11 @@ const AttendanceScreen = ({ navigation }) => {
   const [showCamera, setShowCamera] = useState(false);
   const [scanned, setScanned] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
+  const insets = useSafeAreaInsets();
+  const closeCamera = () => {
+    setShowCamera(false);
+    setScanned(false);
+  };
 
   useEffect(() => {
     // Request camera permission when component mounts
@@ -191,45 +197,51 @@ const AttendanceScreen = ({ navigation }) => {
       <Modal
         visible={showCamera}
         animationType="slide"
-        onRequestClose={() => setShowCamera(false)}
+        onRequestClose={closeCamera}
       >
         <View style={styles.cameraContainer}>
           <CameraView
-            style={styles.camera}
+            style={StyleSheet.absoluteFill}
             facing="back"
             onBarcodeScanned={scanned ? undefined : handleBarCodeScanned}
             barcodeScannerSettings={{
               barcodeTypes: ['qr'],
             }}
-          >
-            <View style={styles.cameraOverlay}>
-              <View style={styles.cameraHeader}>
-                <TouchableOpacity
-                  style={styles.closeCameraButton}
-                  onPress={() => {
-                    setShowCamera(false);
-                    setScanned(false);
-                  }}
-                >
-                  <Ionicons name="close" size={28} color={colors.label} />
-                </TouchableOpacity>
-                <Text style={styles.cameraTitle}>Scan QR Code</Text>
-                <View style={styles.placeholder} />
-              </View>
-
-              <View style={styles.scanArea}>
-                <View style={styles.scanFrame}>
-                  <View style={[styles.corner, styles.topLeft]} />
-                  <View style={[styles.corner, styles.topRight]} />
-                  <View style={[styles.corner, styles.bottomLeft]} />
-                  <View style={[styles.corner, styles.bottomRight]} />
-                </View>
-                <Text style={styles.scanHint}>
-                  Position the QR code within the frame
-                </Text>
-              </View>
+          />
+          {/* Controls sit above the camera (not inside it) so they always receive taps. */}
+          <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+            <View style={[styles.cameraHeader, { paddingTop: insets.top + 12 }]}>
+              <TouchableOpacity
+                style={styles.closeCameraButton}
+                onPress={closeCamera}
+                accessibilityRole="button"
+                accessibilityLabel="Back"
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="chevron-back" size={24} color={colors.label} />
+              </TouchableOpacity>
+              <Text style={styles.cameraTitle}>Scan QR Code</Text>
+              <View style={styles.placeholder} />
             </View>
-          </CameraView>
+
+            <View style={styles.scanArea} pointerEvents="none">
+              <View style={styles.scanFrame}>
+                <View style={[styles.corner, styles.topLeft]} />
+                <View style={[styles.corner, styles.topRight]} />
+                <View style={[styles.corner, styles.bottomLeft]} />
+                <View style={[styles.corner, styles.bottomRight]} />
+              </View>
+              <Text style={styles.scanHint}>Position the QR code within the frame</Text>
+            </View>
+
+            <TouchableOpacity
+              style={[styles.cancelButton, { marginBottom: insets.bottom + 24 }]}
+              onPress={closeCamera}
+              accessibilityRole="button"
+            >
+              <Text style={styles.cancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </Modal>
     </ScreenContainer>
@@ -261,7 +273,7 @@ const styles = StyleSheet.create({
     color: colors.label,
   },
   placeholder: {
-    width: 40,
+    width: 44,
   },
   content: {
     flex: 1,
@@ -405,35 +417,41 @@ const styles = StyleSheet.create({
   // Camera Modal Styles
   cameraContainer: {
     flex: 1,
-    backgroundColor: colors.bg,
-  },
-  camera: {
-    flex: 1,
-  },
-  cameraOverlay: {
-    flex: 1,
-    backgroundColor: colors.overlay,
+    backgroundColor: '#000',
   },
   cameraHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 50,
     paddingBottom: 20,
     paddingHorizontal: 20,
   },
   closeCameraButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: colors.overlay,
-    borderRadius: 20,
+    backgroundColor: colors.surface,
+    borderRadius: 22,
   },
   cameraTitle: {
     fontFamily: FONT_FAMILY,
     fontSize: 18,
     fontWeight: '700',
+    color: colors.onInk,
+  },
+  cancelButton: {
+    alignSelf: 'center',
+    height: 48,
+    paddingHorizontal: 32,
+    borderRadius: 24,
+    backgroundColor: colors.surface,
+    justifyContent: 'center',
+  },
+  cancelText: {
+    fontFamily: FONT_FAMILY,
+    fontSize: 16,
+    fontWeight: '600',
     color: colors.label,
   },
   scanArea: {
@@ -482,7 +500,7 @@ const styles = StyleSheet.create({
     marginTop: 24,
     fontFamily: FONT_FAMILY,
     fontSize: 14,
-    color: colors.label,
+    color: colors.onInk,
     textAlign: 'center',
     backgroundColor: colors.overlay,
     paddingHorizontal: 16,

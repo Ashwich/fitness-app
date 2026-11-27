@@ -1,0 +1,30 @@
+[
+    {
+        "merged": "com.fitsera.workoutlive.workout-live-activity-release-9:/layout/notification_template_part_chronometer.xml",
+        "source": "com.fitsera.workoutlive.workout-live-activity-core-1.13.1-2:/layout/notification_template_part_chronometer.xml"
+    },
+    {
+        "merged": "com.fitsera.workoutlive.workout-live-activity-release-9:/layout/ime_secondary_split_test_activity.xml",
+        "source": "com.fitsera.workoutlive.workout-live-activity-core-1.13.1-2:/layout/ime_secondary_split_test_activity.xml"
+    },
+    {
+        "merged": "com.fitsera.workoutlive.workout-live-activity-release-9:/layout/wl_notification_big.xml",
+        "source": "com.fitsera.workoutlive.workout-live-activity-main-10:/layout/wl_notification_big.xml"
+    },
+    {
+        "merged": "com.fitsera.workoutlive.workout-live-activity-release-9:/layout/custom_dialog.xml",
+        "source": "com.fitsera.workoutlive.workout-live-activity-core-1.13.1-2:/layout/custom_dialog.xml"
+    },
+    {
+        "merged": "com.fitsera.workoutlive.workout-live-activity-release-9:/layout/ime_base_split_test_activity.xml",
+        "source": "com.fitsera.workoutlive.workout-live-activity-core-1.13.1-2:/layout/ime_base_split_test_activity.xml"
+    },
+    {
+        "merged": "com.fitsera.workoutlive.workout-live-activity-release-9:/layout/wl_notification_small.xml",
+        "source": "com.fitsera.workoutlive.workout-live-activity-main-10:/layout/wl_notification_small.xml"
+    },
+    {
+        "merged": "com.fitsera.workoutlive.workout-live-activity-release-9:/layout/notification_template_part_time.xml",
+        "source": "com.fitsera.workoutlive.workout-live-activity-core-1.13.1-2:/layout/notification_template_part_time.xml"
+    }
+]

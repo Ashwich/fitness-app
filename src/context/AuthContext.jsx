@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   login as loginRequest,
   me as meRequest,
@@ -8,7 +9,7 @@ import {
   linkPhone as linkPhoneRequest,
 } from '../api/services/authService';
 import { retryGymLink } from '../api/services/attendanceService';
-import { setAuthToken } from '../api/client';
+import { refreshSession, setAuthToken } from '../api/client';
 import { deleteToken, getToken, saveToken } from '../storage/tokenStorage';
 import { getReadableError } from '../utils/apiError';
 import { fetchProfile } from '../api/services/profileService';
@@ -16,16 +17,47 @@ import { needsOnboarding as profileNeedsOnboarding } from '../utils/profileTarge
 
 const AuthContext = createContext(undefined);
 
+const GYM_LINKED_KEY = 'fitsera_gym_linked';
+const GYM_WELCOMED_KEY = 'fitsera_gym_welcomed';
+const gymKeyOf = (gym) => String(gym?.id || gym?.gymId || gym?.name || 'gym');
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(null);
   const [initializing, setInitializing] = useState(true);
-  const [gymLinked, setGymLinked] = useState(true);
+  // Unknown until the server says so: the Gym tab only appears for linked members.
+  const [gymLinked, setGymLinkedState] = useState(false);
+  // { gym } when a member was just matched to a gym that uses Fitsera → "linked" popup.
+  const [gymWelcome, setGymWelcome] = useState(null);
   const [needsGymWait, setNeedsGymWait] = useState(false);
   const [needsGymChoice, setNeedsGymChoice] = useState(false);
   const [gymMatches, setGymMatches] = useState([]);
   const [needsPhoneLink, setNeedsPhoneLink] = useState(false);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
+
+  const setGymLinked = useCallback((linked) => {
+    setGymLinkedState(Boolean(linked));
+    AsyncStorage.setItem(GYM_LINKED_KEY, linked ? '1' : '0').catch(() => {});
+  }, []);
+
+  /** Show the "your gym uses Fitsera" popup once per gym. */
+  const announceGym = useCallback(async (linked, gym) => {
+    if (!linked) return;
+    try {
+      const seen = await AsyncStorage.getItem(GYM_WELCOMED_KEY);
+      if (seen === gymKeyOf(gym)) return;
+    } catch {
+      /* show it */
+    }
+    setGymWelcome({ gym: gym || null });
+  }, []);
+
+  const dismissGymWelcome = useCallback(() => {
+    setGymWelcome((w) => {
+      AsyncStorage.setItem(GYM_WELCOMED_KEY, gymKeyOf(w?.gym)).catch(() => {});
+      return null;
+    });
+  }, []);
 
   /** New users (no body stats / goal yet) go through the setup flow first. */
   const checkOnboarding = useCallback(async () => {
@@ -101,10 +133,21 @@ export const AuthProvider = ({ children }) => {
         Boolean(response?.needsGymChoice) ||
         (!response?.gymLinked && matches.length > 1);
 
-      const isLinked =
+      let isLinked =
         response && Object.prototype.hasOwnProperty.call(response, 'gymLinked')
           ? Boolean(response.gymLinked)
-          : true;
+          : null;
+      let linkedGym = response?.gym || null;
+      if (isLinked === null) {
+        // Older auth responses don't say — ask the gym service.
+        try {
+          const link = await retryGymLink();
+          isLinked = Boolean(link?.linked);
+          linkedGym = link?.gym || linkedGym;
+        } catch {
+          isLinked = false;
+        }
+      }
 
       const hasPhone = Boolean(
         hydrated?.phone || response?.phone || response?.user?.phone
@@ -118,7 +161,9 @@ export const AuthProvider = ({ children }) => {
       setNeedsGymChoice(choice);
       setGymLinked(isLinked && !choice);
       setNeedsPhoneLink(askPhone);
-      setNeedsGymWait(showGymWait && !isLinked && !choice && !askPhone);
+      // No gym for this number: just carry on into the app — no waiting screen.
+      setNeedsGymWait(false);
+      announceGym(isLinked && !choice && !askPhone, linkedGym);
 
       return {
         token: nextToken,
@@ -130,7 +175,7 @@ export const AuthProvider = ({ children }) => {
         gym: response?.gym || null,
       };
     },
-    [persistToken, normalizeUser, checkOnboarding],
+    [persistToken, normalizeUser, checkOnboarding, setGymLinked, announceGym],
   );
 
   const bootstrap = useCallback(async () => {
@@ -141,6 +186,17 @@ export const AuthProvider = ({ children }) => {
         return;
       }
       await persistToken(storedToken);
+      // Renew the token on every launch so the session never runs out. Offline or a
+      // server hiccup just keeps the current token — only "Log out" signs people out.
+      try {
+        const fresh = await refreshSession();
+        if (fresh) setToken(fresh);
+      } catch {
+        /* keep the stored token */
+      }
+      // Last known gym state so the tab bar doesn't jump while /gym/link loads.
+      const cachedGym = await AsyncStorage.getItem(GYM_LINKED_KEY).catch(() => null);
+      setGymLinkedState(cachedGym === '1');
       await checkOnboarding();
       try {
         const meUser = await meRequest();
@@ -158,25 +214,24 @@ export const AuthProvider = ({ children }) => {
         const matches = Array.isArray(link?.matches) ? link.matches : [];
         const choice =
           Boolean(link?.needsGymChoice) || (!link?.linked && matches.length > 1);
+        const linked = Boolean(link?.linked) && !choice;
         setGymMatches(matches);
         setNeedsGymChoice(choice);
-        setGymLinked(Boolean(link?.linked) && !choice);
+        setGymLinked(linked);
         setNeedsGymWait(false);
+        // Gym added this member since last time → tell them.
+        if (linked && cachedGym !== '1') announceGym(true, link?.gym);
       } catch {
-        // Keep default; Gym tab can still show wait state if APIs 404
+        // Keep the cached state
       }
     } catch (error) {
-      await persistToken(null);
-      setUser(null);
-      setGymLinked(true);
-      setNeedsGymWait(false);
-      setNeedsGymChoice(false);
-      setNeedsPhoneLink(false);
-      setGymMatches([]);
+      // A storage or network error at launch must not sign anyone out: keep whatever
+      // session we have and let the screens retry.
+      if (__DEV__) console.warn('[Auth] bootstrap failed:', error?.message || error);
     } finally {
       setInitializing(false);
     }
-  }, [persistToken, normalizeUser, checkOnboarding]);
+  }, [persistToken, normalizeUser, checkOnboarding, setGymLinked, announceGym]);
 
   const updateUser = useCallback((userData) => {
     setUser(normalizeUser(userData));
@@ -233,7 +288,6 @@ export const AuthProvider = ({ children }) => {
     async (phone, { idToken, merge } = {}) => {
       try {
         const result = await linkPhoneRequest(phone, { idToken, merge });
-        setNeedsPhoneLink(false);
         setUser((prev) => (prev ? { ...prev, phone: result?.phone || phone } : prev));
 
         const matches = Array.isArray(result?.gymMatches) ? result.gymMatches : [];
@@ -242,7 +296,8 @@ export const AuthProvider = ({ children }) => {
         setGymMatches(matches);
         setNeedsGymChoice(choice);
         setGymLinked(Boolean(result?.gymLinked) && !choice);
-        setNeedsGymWait(!result?.gymLinked && !choice);
+        setNeedsGymWait(false);
+        announceGym(Boolean(result?.gymLinked) && !choice, result?.gym);
 
         try {
           const meUser = await meRequest();
@@ -265,15 +320,18 @@ export const AuthProvider = ({ children }) => {
         };
       }
     },
-    [normalizeUser, checkOnboarding],
+    [normalizeUser, checkOnboarding, setGymLinked, announceGym],
   );
+
+  /** Called by LinkPhoneScreen after its "verified" transition has played. */
+  const finishPhoneLink = useCallback(() => {
+    setNeedsPhoneLink(false);
+  }, []);
 
   const skipPhoneLink = useCallback(() => {
     setNeedsPhoneLink(false);
-    if (!gymLinked && !needsGymChoice) {
-      setNeedsGymWait(true);
-    }
-  }, [gymLinked, needsGymChoice]);
+    setNeedsGymWait(false);
+  }, []);
 
   const register = useCallback(
     async (payload) => {
@@ -301,16 +359,18 @@ export const AuthProvider = ({ children }) => {
     setGymLinked(linked);
     if (linked) {
       setNeedsGymWait(false);
+      announceGym(true, result?.gym);
     }
     return result;
-  }, []);
+  }, [setGymLinked, announceGym]);
 
   const completeGymChoice = useCallback((result) => {
     setNeedsGymChoice(false);
     setGymMatches([]);
     setGymLinked(Boolean(result?.linked));
     setNeedsGymWait(false);
-  }, []);
+    announceGym(Boolean(result?.linked), result?.gym);
+  }, [setGymLinked, announceGym]);
 
   const dismissGymWait = useCallback(() => {
     setNeedsGymWait(false);
@@ -323,13 +383,14 @@ export const AuthProvider = ({ children }) => {
   const logout = useCallback(async () => {
     setUser(null);
     setNeedsOnboarding(false);
-    setGymLinked(true);
+    setGymLinked(false);
+    setGymWelcome(null);
     setNeedsGymWait(false);
     setNeedsGymChoice(false);
     setNeedsPhoneLink(false);
     setGymMatches([]);
     await persistToken(null);
-  }, [persistToken]);
+  }, [persistToken, setGymLinked]);
 
   const value = useMemo(
     () => ({
@@ -347,7 +408,10 @@ export const AuthProvider = ({ children }) => {
       loginWithFirebase,
       loginWithDevPhone,
       linkPhoneForGym,
+      finishPhoneLink,
       skipPhoneLink,
+      gymWelcome,
+      dismissGymWelcome,
       register,
       logout,
       refreshUser,
@@ -363,7 +427,11 @@ export const AuthProvider = ({ children }) => {
       loginWithFirebase,
       loginWithDevPhone,
       linkPhoneForGym,
+      finishPhoneLink,
       skipPhoneLink,
+      gymWelcome,
+      dismissGymWelcome,
+      setGymLinked,
       logout,
       refreshUser,
       refreshGymLink,

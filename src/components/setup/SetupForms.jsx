@@ -3,6 +3,7 @@
  * "Your targets"). Controlled components: the onboarding flow and the Settings
  * edit screens own the state and decide when to save.
  */
+import { useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { colors } from '../../theme/opengym';
 import {
@@ -41,8 +42,9 @@ export function validateAbout(v) {
   return e;
 }
 
-export function AboutYouForm({ value, onChange, errors = {} }) {
+export function AboutYouForm({ value, onChange, errors = {}, onSubmit }) {
   const set = (k) => (x) => onChange({ ...value, [k]: x });
+  const locationRef = useRef(null);
   const minDob = new Date();
   minDob.setFullYear(minDob.getFullYear() - 100);
   const maxDob = new Date();
@@ -60,7 +62,9 @@ export function AboutYouForm({ value, onChange, errors = {} }) {
           value={value.fullName}
           onChangeText={set('fullName')}
           error={errors.fullName}
-          returnKeyType="done"
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => locationRef.current?.focus()}
         />
         <View>
           <DateField
@@ -78,12 +82,14 @@ export function AboutYouForm({ value, onChange, errors = {} }) {
           {errors.gender ? <Txt style={styles.error}>{errors.gender}</Txt> : null}
         </View>
         <Field
+          ref={locationRef}
           label="Location"
           placeholder="City, country"
           autoComplete="postal-address-locality"
           value={value.location}
           onChangeText={set('location')}
-          returnKeyType="done"
+          returnKeyType={onSubmit ? 'go' : 'done'}
+          onSubmitEditing={onSubmit}
         />
       </View>
     </>
@@ -167,7 +173,7 @@ export function PlanForm({ value, onChange }) {
     <>
       <Heading title="Your plan" subtitle="Your goal and routine shape your calories and workouts." />
       <Section title="Main goal">
-        <ChoiceGrid options={GOALS} value={value.primaryGoal} onChange={set('primaryGoal')} />
+        <RadioList options={GOALS} value={value.primaryGoal} onChange={set('primaryGoal')} />
       </Section>
       <Section title="How active are you?">
         <RadioList options={ACTIVITY_LEVELS} value={value.activityLevel} onChange={set('activityLevel')} />

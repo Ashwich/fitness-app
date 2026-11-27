@@ -61,6 +61,105 @@ export function DateField({ label, value, onChange, maximumDate = new Date(), mi
   );
 }
 
+export const timeLabel = (h, m) =>
+  new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+/** Pick a time of day. Android: system clock dialog. iOS: bottom sheet with Done. */
+export function TimeSheet({ visible, title = 'Time', hour, minute, onClose, onSet }) {
+  const [draft, setDraft] = useState(new Date(2000, 0, 1, hour, minute));
+  const [shownFor, setShownFor] = useState(false);
+  if (visible && !shownFor) {
+    setShownFor(true);
+    setDraft(new Date(2000, 0, 1, hour, minute));
+  } else if (!visible && shownFor) setShownFor(false);
+  if (!visible) return null;
+  if (Platform.OS === 'android') {
+    return (
+      <DateTimePicker
+        value={draft}
+        mode="time"
+        onChange={(event, d) => {
+          onClose();
+          if (event.type === 'set' && d) onSet(d.getHours(), d.getMinutes());
+        }}
+      />
+    );
+  }
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
+      <View style={styles.sheet}>
+        <Txt style={styles.title}>{title}</Txt>
+        <DateTimePicker
+          value={draft}
+          mode="time"
+          display="spinner"
+          themeVariant="light"
+          textColor={colors.label}
+          onChange={(_e, d) => d && setDraft(d)}
+        />
+        <Button
+          title="Done"
+          onPress={() => {
+            onSet(draft.getHours(), draft.getMinutes());
+            onClose();
+          }}
+        />
+      </View>
+    </Modal>
+  );
+}
+
+/** Pick a calendar day. Android: system dialog. iOS: bottom sheet with Done. */
+export function DateSheet({ visible, title = 'Choose a day', value, minimumDate, maximumDate, onClose, onSet }) {
+  const [draft, setDraft] = useState(value || new Date());
+  const [shown, setShown] = useState(false);
+  if (visible && !shown) {
+    setShown(true);
+    setDraft(value || new Date());
+  } else if (!visible && shown) setShown(false);
+  if (!visible) return null;
+  if (Platform.OS === 'android') {
+    return (
+      <DateTimePicker
+        value={draft}
+        mode="date"
+        minimumDate={minimumDate}
+        maximumDate={maximumDate}
+        onChange={(event, d) => {
+          onClose();
+          if (event.type === 'set' && d) onSet(d);
+        }}
+      />
+    );
+  }
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
+      <View style={styles.sheet}>
+        <Txt style={styles.title}>{title}</Txt>
+        <DateTimePicker
+          value={draft}
+          mode="date"
+          display="inline"
+          themeVariant="light"
+          accentColor={colors.ink}
+          minimumDate={minimumDate}
+          maximumDate={maximumDate}
+          onChange={(_e, d) => d && setDraft(d)}
+        />
+        <Button
+          title="Done"
+          onPress={() => {
+            onSet(draft);
+            onClose();
+          }}
+        />
+      </View>
+    </Modal>
+  );
+}
+
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: colors.overlay },
   sheet: {

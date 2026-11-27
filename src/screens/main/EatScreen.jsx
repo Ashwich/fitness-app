@@ -2,7 +2,6 @@ import { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import {
-  Button,
   Card,
   IconTile,
   ListCard,
@@ -17,8 +16,10 @@ import { colors } from '../../theme/opengym';
 import { fetchProfile } from '../../api/services/profileService';
 import { getDiaryEntry } from '../../api/services/diaryService';
 import { getActiveDiet } from '../../api/services/dietService';
-import { toLocalISODate } from '../../utils/date';
-import { calorieGoalsOf, fmt, todayLabel } from '../../utils/profileTargets';
+import { dayTitle, useSelectedDay } from '../../context/SelectedDayContext';
+import { calorieGoalsOf, fmt, primaryGoalOf, todayLabel } from '../../utils/profileTargets';
+import { getFasting, hm, hoursOf, planById, suggestFastingFor } from '../../services/fastingService';
+import DayBar from '../../components/home/DayBar';
 
 const MEALS = [
   { key: 'breakfast', label: 'Breakfast' },
@@ -33,21 +34,25 @@ const itemName = (i) => i?.foodName || i?.name || 'Food';
 const mealKcal = (items) => (items || []).reduce((t, i) => t + (parseFloat(i?.calories) || 0), 0);
 
 export default function EatScreen({ navigation }) {
+  const { day, iso, isToday } = useSelectedDay();
   const [profile, setProfile] = useState(null);
   const [entry, setEntry] = useState(null);
   const [diet, setDiet] = useState(null);
+  const [fasting, setFasting] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
-    const [p, e, d] = await Promise.all([
+    const [p, e, d, f] = await Promise.all([
       fetchProfile().catch(() => null),
-      getDiaryEntry(toLocalISODate()).catch(() => null),
+      getDiaryEntry(iso).catch(() => null),
       getActiveDiet().catch(() => null),
+      getFasting().catch(() => null),
     ]);
+    setFasting(f);
     setProfile(p);
     setEntry(e);
     setDiet(d);
-  }, []);
+  }, [iso]);
 
   useFocusEffect(
     useCallback(() => {
@@ -86,10 +91,12 @@ export default function EatScreen({ navigation }) {
       }}
     >
       <PageTitle
-        eyebrow={todayLabel()}
+        eyebrow={isToday ? todayLabel() : dayTitle(day)}
         title="Eat"
         action={<RoundButton icon="book" label="Food diary" onPress={() => openDiary()} />}
       />
+
+      {!isToday ? <DayBar /> : null}
 
       <Card style={{ gap: 18, paddingVertical: 22 }}>
         <View style={styles.totals}>
@@ -177,20 +184,62 @@ export default function EatScreen({ navigation }) {
         </ListCard>
       </Section>
 
-      <Section title="Plans">
+      {fasting && suggestFastingFor(primaryGoalOf(profile), fasting) ? (
+        <Card tone="lime" padding={18} style={{ gap: 8 }} onPress={() => navigation.navigate('Fasting')}>
+          <Txt style={styles.suggestTitle}>Try intermittent fasting</Txt>
+          <Txt style={styles.suggestText}>
+            For your goal, 16:8 is an easy way to eat less without counting every snack: eat within 8 hours, fast the
+            other 16.
+          </Txt>
+          <Txt style={styles.suggestLink}>See how it works →</Txt>
+        </Card>
+      ) : null}
+
+      <Section title="Fasting">
         <ListCard style={{ paddingVertical: 0 }}>
           <ListRow
-            left={<IconTile name="leaf" />}
-            title={planTitle}
-            subtitle={planSub}
+            left={<IconTile name="timer" bg={fasting?.active ? colors.lime : undefined} />}
+            title={fasting?.active ? `Fasting · ${hm(hoursOf(fasting.active))}` : 'Intermittent fasting'}
+            subtitle={
+              fasting?.active
+                ? `Goal ${fasting.active.targetH} h · ${hm(Math.max(0, fasting.active.targetH - hoursOf(fasting.active)))} to go`
+                : `${planById(fasting?.planId).label} plan · start a fast after your last meal`
+            }
             chevron
             last
-            onPress={() => navigation.navigate('DietPlans')}
+            onPress={() => navigation.navigate('Fasting')}
           />
         </ListCard>
       </Section>
 
-      <Button title="Log a meal" onPress={() => openDiary()} />
+      <Section title="Your diet">
+        <ListCard style={{ paddingVertical: 0 }}>
+          {plan ? (
+            <ListRow
+              left={<IconTile name="leaf" bg={colors.lime} />}
+              title={planTitle}
+              subtitle={planSub}
+              chevron
+              onPress={() => navigation.navigate('DietPlans')}
+            />
+          ) : null}
+          <ListRow
+            left={<IconTile name="flame" />}
+            title="Automated diet"
+            subtitle="A plan built for your goal and calorie target"
+            chevron
+            onPress={() => navigation.navigate('DietPlans')}
+          />
+          <ListRow
+            left={<IconTile name="edit" />}
+            title="Create my own diet"
+            subtitle="Set your own macros and the foods you eat"
+            chevron
+            last
+            onPress={() => navigation.navigate('CustomDiet')}
+          />
+        </ListCard>
+      </Section>
     </Screen>
   );
 }
@@ -210,4 +259,7 @@ const styles = StyleSheet.create({
   macroValue: { fontSize: 17, fontWeight: '600' },
   macroGoal: { fontSize: 13, fontWeight: '500', color: colors.label2 },
   mealKcal: { fontSize: 15, fontWeight: '600' },
+  suggestTitle: { fontSize: 16, fontWeight: '700', color: colors.onLime },
+  suggestText: { fontSize: 14, lineHeight: 20, color: colors.onLime },
+  suggestLink: { fontSize: 14, fontWeight: '700', color: colors.onLime },
 });

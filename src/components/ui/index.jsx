@@ -3,9 +3,11 @@
  * Ground #F4F4F1, white cards, ink (#111) primary actions, lime (#D4F25A) highlights,
  * Inter Tight throughout.
  */
-import { forwardRef } from 'react';
+import { forwardRef, useContext, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -14,7 +16,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { colors, FONT_FAMILY, radii } from '../../theme/opengym';
 import { Icon } from './Icon';
 
@@ -34,6 +37,30 @@ export const Txt = ({ style, children, ...rest }) => (
  * Scrollable screen on the warm-neutral ground.
  * `tab` screens leave room for the bottom tab bar; `footer` pins a bar (e.g. Continue).
  */
+/** True while the on-screen keyboard is up. */
+export function useKeyboardVisible() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const a = Keyboard.addListener(showEvt, () => setVisible(true));
+    const b = Keyboard.addListener(hideEvt, () => setVisible(false));
+    return () => {
+      a.remove();
+      b.remove();
+    };
+  }, []);
+  return visible;
+}
+
+/**
+ * Scrollable screen on the warm-neutral ground.
+ * `tab` screens leave room for the bottom tab bar; `footer` pins a bar (e.g. Continue).
+ * The footer stays at the bottom of the screen: it hides while the keyboard is up
+ * instead of riding on top of it and covering the fields (submit with the keyboard's
+ * return key, or dismiss the keyboard to see the button again). The scroll view
+ * insets itself for the keyboard, so no KeyboardAvoidingView is needed around it.
+ */
 export const Screen = ({
   children,
   header = null,
@@ -43,29 +70,44 @@ export const Screen = ({
   scroll = true,
   contentStyle,
   edges = ['top'],
-}) => (
-  <SafeAreaView style={s.screen} edges={edges}>
-    {header}
-    {scroll ? (
-      <ScrollView
-        style={s.fill}
-        contentContainerStyle={[s.content, footer && s.contentWithFooter, contentStyle]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          onRefresh ? (
-            <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={colors.label} />
-          ) : undefined
-        }
-      >
-        {children}
-      </ScrollView>
-    ) : (
-      <View style={[s.fill, s.content, contentStyle]}>{children}</View>
-    )}
-    {footer ? <View style={s.footer}>{footer}</View> : null}
-  </SafeAreaView>
-);
+}) => {
+  const keyboard = useKeyboardVisible();
+  // Inside the tabs the tab bar already sits above the phone's nav buttons; on other
+  // screens leave room for them (3-button navigation / gesture bar).
+  const insets = useSafeAreaInsets();
+  const inTabs = useContext(BottomTabBarHeightContext) != null;
+  const bottomInset = inTabs || edges.includes('bottom') ? 0 : insets.bottom;
+  return (
+    <SafeAreaView style={s.screen} edges={edges}>
+      {header}
+      {scroll ? (
+        <ScrollView
+          style={s.fill}
+          contentContainerStyle={[
+            s.content,
+            { paddingBottom: 32 + bottomInset },
+            footer && !keyboard && { paddingBottom: 120 + bottomInset },
+            contentStyle,
+          ]}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          automaticallyAdjustKeyboardInsets
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            onRefresh ? (
+              <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={colors.label} />
+            ) : undefined
+          }
+        >
+          {children}
+        </ScrollView>
+      ) : (
+        <View style={[s.fill, s.content, { paddingBottom: 32 + bottomInset }, contentStyle]}>{children}</View>
+      )}
+      {footer && !keyboard ? <View style={[s.footer, { bottom: 32 + bottomInset }]}>{footer}</View> : null}
+    </SafeAreaView>
+  );
+};
 
 /** Page header: small date/eyebrow line over a 28px title, optional round action. */
 export const PageTitle = ({ eyebrow, title, action }) => (
@@ -184,13 +226,18 @@ export const Section = ({ title, children, style }) => (
 );
 
 /** Small metric tile: label over a 20px value with optional unit. */
-export const StatTile = ({ label, value, unit, tone = 'white', size = 20 }) => (
+export const StatTile = ({ label, value, unit, note, tone = 'white', size = 20 }) => (
   <View style={[s.statTile, tone === 'lime' && { backgroundColor: colors.lime }]}>
     <Txt style={[s.statLabel, tone === 'lime' && { color: colors.limeDeep }]}>{label}</Txt>
     <Txt style={[s.statValue, { fontSize: size }]}>
       {value}
       {unit ? <Txt style={[s.statUnit, tone === 'lime' && { color: colors.label }]}> {unit}</Txt> : null}
     </Txt>
+    {note ? (
+      <Txt style={[s.statLabel, { fontSize: 12 }]} numberOfLines={1}>
+        {note}
+      </Txt>
+    ) : null}
   </View>
 );
 

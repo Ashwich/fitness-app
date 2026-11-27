@@ -72,6 +72,17 @@ export async function getActivityMap() {
   try {
     const attendance = await getMyAttendance();
     gym = extractAttendanceDates(attendance);
+    // Keep gym days on the phone too, so the streak survives a gym switch or being offline.
+    let changed = false;
+    for (const [iso, g] of Object.entries(gym)) {
+      if (local[iso]?.sources?.includes('gym')) continue;
+      local[iso] = {
+        level: Math.max(local[iso]?.level || 0, g.level),
+        sources: Array.from(new Set([...(local[iso]?.sources || []), 'gym'])),
+      };
+      changed = true;
+    }
+    if (changed) await AsyncStorage.setItem(LOCAL_KEY, JSON.stringify(local)).catch(() => {});
   } catch {
     gym = {};
   }

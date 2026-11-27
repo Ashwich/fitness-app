@@ -3,6 +3,7 @@
  * exercises-data.js (names, media and instructions come from there).
  * `reps` on cardio/stretch moves is seconds (or minutes where noted in `unit`).
  */
+import { goalFamily } from '../utils/profileTargets';
 import { getExerciseById, STARTER_PLAN_DAYS } from './exercises';
 
 const ex = (id, sets, reps, unit) => ({ id, sets, reps, unit });
@@ -180,7 +181,8 @@ export const matchesFilter = (p, f) =>
  * Programs ranked for this person: goal match first, then how close the
  * number of training days is to how often they said they can train.
  */
-export function rankPrograms({ primaryGoal, workoutsPerWeek } = {}) {
+export function rankPrograms({ primaryGoal: goal, workoutsPerWeek } = {}) {
+  const primaryGoal = goalFamily(goal);
   const want = Number(workoutsPerWeek) || 3;
   return PROGRAMS.map((p, i) => {
     let score = 0;

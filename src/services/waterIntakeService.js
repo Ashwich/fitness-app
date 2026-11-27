@@ -1,28 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { isRunningInExpoGo } from 'expo';
+import { getReminderPrefs, hasPermission, remindersChanged, updateReminderPrefs } from './notificationService';
 import { toLocalISODate } from '../utils/date';
 
 const WATER_GOAL_KEY = 'fitsera_water_goal';
 const WATER_DATA_KEY = 'fitsera_water_data';
-const WATER_REMINDER_KEY = 'fitsera_water_reminders';
-
-// expo-notifications throws on Android Expo Go (remote push removed in SDK 53).
-// Only load it in development/production builds.
-const canUseNotifications = !isRunningInExpoGo();
-let Notifications = null;
-
-if (canUseNotifications) {
-  Notifications = require('expo-notifications');
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowAlert: true,
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
-  });
-}
 
 export const getWaterGoal = async () => {
   try {
@@ -72,6 +53,7 @@ export const addWaterIntake = async (amountInLiters) => {
 
     waterData[today] += amountInLiters;
     await AsyncStorage.setItem(WATER_DATA_KEY, JSON.stringify(waterData));
+    remindersChanged(); // goal met → no more water reminders today
 
     return waterData[today];
   } catch (error) {
@@ -88,6 +70,16 @@ export const getTodayWaterIntake = async () => {
     return waterData[today] || 0;
   } catch (error) {
     console.error('Error getting today water intake:', error);
+    return 0;
+  }
+};
+
+/** Litres logged on a given 'YYYY-MM-DD'. */
+export const getWaterIntakeForDate = async (iso) => {
+  try {
+    const waterData = JSON.parse((await AsyncStorage.getItem(WATER_DATA_KEY)) || '{}');
+    return waterData[iso] || 0;
+  } catch {
     return 0;
   }
 };
@@ -113,54 +105,12 @@ export const getWeeklyWaterIntake = async () => {
   }
 };
 
-export const setupWaterReminders = async (enabled, intervalHours = 2) => {
+/** Water reminders live in notificationService alongside meal and workout reminders. */
+export const setupWaterReminders = async (enabled, intervalHours) => {
   try {
-    if (!canUseNotifications || !Notifications) {
-      console.log(
-        '[WaterReminders] Skipped in Expo Go — use a development build for notifications'
-      );
-      await AsyncStorage.setItem(WATER_REMINDER_KEY, enabled ? 'true' : 'false');
-      return;
-    }
-
-    if (!enabled) {
-      await Notifications.cancelAllScheduledNotificationsAsync();
-      await AsyncStorage.setItem(WATER_REMINDER_KEY, 'false');
-      return;
-    }
-
-    const { status } = await Notifications.requestPermissionsAsync();
-    if (status !== 'granted') {
-      console.log('Notification permissions not granted');
-      return;
-    }
-
-    await Notifications.cancelAllScheduledNotificationsAsync();
-
-    const reminderTimes = [];
-    const startHour = 8;
-    const endHour = 20;
-
-    for (let hour = startHour; hour <= endHour; hour += intervalHours) {
-      reminderTimes.push(hour);
-    }
-
-    for (const hour of reminderTimes) {
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: 'Time to Drink Water!',
-          body: 'Stay hydrated! Remember to drink water.',
-          sound: true,
-        },
-        trigger: {
-          hour,
-          minute: 0,
-          repeats: true,
-        },
-      });
-    }
-
-    await AsyncStorage.setItem(WATER_REMINDER_KEY, 'true');
+    const patch = enabled ? { enabled: true, water: true } : { water: false };
+    if (enabled && intervalHours) patch.waterEveryHours = intervalHours;
+    await updateReminderPrefs(patch);
   } catch (error) {
     console.error('Error setting up water reminders:', error);
   }
@@ -168,9 +118,9 @@ export const setupWaterReminders = async (enabled, intervalHours = 2) => {
 
 export const areRemindersEnabled = async () => {
   try {
-    const enabled = await AsyncStorage.getItem(WATER_REMINDER_KEY);
-    return enabled === 'true';
-  } catch (error) {
+    const prefs = await getReminderPrefs();
+    return prefs.enabled && prefs.water && (await hasPermission());
+  } catch {
     return false;
   }
 };

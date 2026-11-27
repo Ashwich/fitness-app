@@ -1,0 +1,24 @@
+-- Merging decision tree log ---
+manifest
+ADDED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml:1:1-7:12
+INJECTED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml:1:1-7:12
+	package
+		INJECTED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml
+	xmlns:android
+		ADDED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml:1:11-69
+application
+ADDED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml:2:3-6:17
+receiver#com.fitsera.workoutlive.WorkoutLiveReceiver
+ADDED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml:3:5-5:34
+	android:exported
+		ADDED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml:5:7-31
+	android:name
+		ADDED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml:4:7-65
+uses-sdk
+INJECTED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml
+INJECTED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\AndroidManifest.xml

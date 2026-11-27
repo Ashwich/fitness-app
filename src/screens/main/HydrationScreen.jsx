@@ -9,6 +9,7 @@ import {
   ListRow,
   Pill,
   Screen,
+  Segmented,
   Stepper,
   Switch,
   TopBar,
@@ -26,6 +27,7 @@ import {
   setupWaterReminders,
 } from '../../services/waterIntakeService';
 import { markDayActive, todayISO } from '../../services/activityCalendarService';
+import { getReminderPrefs, updateReminderPrefs, WATER_INTERVALS } from '../../services/notificationService';
 import { lastSevenDayLetters } from '../../utils/profileTargets';
 
 const TUBE_H = 240;
@@ -35,6 +37,7 @@ export default function HydrationScreen({ navigation }) {
   const [goal, setGoal] = useState(3);
   const [week, setWeek] = useState([]);
   const [reminders, setReminders] = useState(false);
+  const [every, setEvery] = useState(3);
   const [log, setLog] = useState([]);
   const goalTimer = useRef(null);
 
@@ -45,6 +48,9 @@ export default function HydrationScreen({ navigation }) {
       getWeeklyWaterIntake().catch(() => ({})),
       areRemindersEnabled().catch(() => false),
     ]);
+    getReminderPrefs()
+      .then((p) => setEvery(Number(p.waterEveryHours) || 3))
+      .catch(() => {});
     setLitres(l || 0);
     setGoal(g || 3);
     setWeek(Object.values(w || {}));
@@ -86,7 +92,7 @@ export default function HydrationScreen({ navigation }) {
   const toggleReminders = async (on) => {
     setReminders(on);
     try {
-      await setupWaterReminders(on, 2);
+      await setupWaterReminders(on);
       if (on && !(await areRemindersEnabled())) {
         setReminders(false);
         Alert.alert('Notifications are off', 'Allow notifications for Fitsera in Settings to get water reminders.');
@@ -94,6 +100,11 @@ export default function HydrationScreen({ navigation }) {
     } catch {
       setReminders(!on);
     }
+  };
+
+  const changeEvery = async (h) => {
+    setEvery(h);
+    await updateReminderPrefs({ waterEveryHours: h }).catch(() => {});
   };
 
   const ratio = goal ? Math.min(1, litres / goal) : 0;
@@ -162,10 +173,23 @@ export default function HydrationScreen({ navigation }) {
 
       <ListCard>
         <ListRow
-          title="Reminders"
-          subtitle="Every 2 hours, 8 am – 8 pm"
+          title="Water reminders"
+          subtitle={reminders ? `Every ${every} hours, 9 am – 7 pm · stop once you hit your goal` : 'Off'}
           right={<Switch value={reminders} onChange={toggleReminders} label="Water reminders" />}
         />
+        {reminders ? (
+          <ListRow
+            title="How often"
+            right={
+              <Segmented
+                inset
+                value={every}
+                onChange={changeEvery}
+                options={WATER_INTERVALS.map((h) => ({ value: h, label: `${h}h` }))}
+              />
+            }
+          />
+        ) : null}
         <ListRow
           title="Daily goal"
           subtitle="litres per day"

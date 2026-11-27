@@ -1,0 +1,10 @@
+{
+  "name": "workout-live-activity",
+  "version": "1.0.0",
+  "description": "Fitsera workout Live Activity (lock screen + Dynamic Island)",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "author": "Fitsera",
+  "homepage": "https://fitsera.in",
+  "private": true
+}

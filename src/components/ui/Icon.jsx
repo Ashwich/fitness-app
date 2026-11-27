@@ -8,7 +8,8 @@ import { colors } from '../../theme/opengym';
 const ICONS = {
   home: <Path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />,
   train: <Path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12" />,
-  eat: <Path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 3c-1.7 0-3 2-3 5s1.3 4 3 4v9" />,
+  // Fork and a full knife blade (the old knife was only half drawn).
+  eat: <Path d="M4 3v6a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2V3M7 3v18M20 15V3a5 5 0 0 0-5 5v5a2 2 0 0 0 2 2h3zm0 0v6" />,
   gym: <Path d="M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16M15 9h4a1 1 0 0 1 1 1v11M3 21h18M8 8h3M8 12h3M8 16h3" />,
   profile: (
     <>
@@ -65,7 +66,46 @@ const ICONS = {
       <Path d="M12 11v5M12 8h.01" />
     </>
   ),
+  timer: (
+    <>
+      <Circle cx="12" cy="13" r="8" />
+      <Path d="M12 9v4l2.5 2.5M9.5 2h5" />
+    </>
+  ),
   flame: <Path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5.5C10 10 11 11 12 11c0-3-1-5.5 0-8z" />,
+  heart: <Path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 7.5 2.8C19.5 15.4 12 20 12 20z" />,
+  pulse: <Path d="M3 12h4l2-5 4 10 2-5h6" />,
+  moon: <Path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />,
+  watch: (
+    <>
+      <Rect x="6" y="7" width="12" height="10" rx="3" />
+      <Path d="M9 7l1-4h4l1 4M9 17l1 4h4l1-4M12 10v2.5l1.5 1" />
+    </>
+  ),
+  o2: (
+    <>
+      <Circle cx="9" cy="13" r="5" />
+      <Path d="M16.5 15.5h3l-3 3.5h3" />
+    </>
+  ),
+  walk: (
+    <>
+      <Circle cx="13" cy="4.5" r="1.75" />
+      <Path d="M10 21l2.2-6.2L14.5 17v4M9 12.5l1.5-4.5 3 1 2.5 3.5M10.5 8 7.5 10v3" />
+    </>
+  ),
+  run: (
+    <>
+      <Circle cx="15" cy="4.5" r="1.75" />
+      <Path d="M5 21l4-5.5 3 1.5 1-4M9.5 9.5l3-1.5 3 2 2 3h2.5M12.5 8 10 13l-4 0" />
+    </>
+  ),
+  cycle: (
+    <>
+      <Path d="M12 3.5a8.5 8.5 0 1 1-7.8 5.1" />
+      <Path d="M12 9s2.75 2.9 2.75 4.75a2.75 2.75 0 0 1-5.5 0C9.25 11.9 12 9 12 9z" />
+    </>
+  ),
   calendar: (
     <>
       <Rect x="4" y="5" width="16" height="16" rx="2" />

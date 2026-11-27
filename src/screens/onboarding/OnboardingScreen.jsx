@@ -5,7 +5,7 @@
  * mid-way keeps what was entered.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { BackHandler, KeyboardAvoidingView, Platform, View } from 'react-native';
+import { BackHandler, View } from 'react-native';
 import { Button, ErrorBox, Heading, Loading, Screen, Segmented, StepHeader } from '../../components/ui';
 import {
   CustomDietEditor,
@@ -203,7 +203,7 @@ export default function OnboardingScreen() {
   }
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <>
       <Screen
         header={
           <StepHeader
@@ -228,6 +228,7 @@ export default function OnboardingScreen() {
             value={state.about}
             errors={errors}
             onChange={(about) => setState((s) => ({ ...s, about }))}
+            onSubmit={next}
           />
         ) : null}
         {step === 2 ? (
@@ -284,6 +285,6 @@ export default function OnboardingScreen() {
         <ErrorBox message={error} />
         {step === 1 ? <View style={{ height: 40 }} /> : null}
       </Screen>
-    </KeyboardAvoidingView>
+    </>
   );
 }

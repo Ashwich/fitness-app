@@ -226,8 +226,22 @@ export function formatFirebaseAuthError(err) {
   if (code === 'auth/unauthorized-continue-uri') {
     return 'Email link domain is not authorized in Firebase Console.';
   }
+  if (code === 'auth/invalid-verification-code') {
+    return 'That code is not right. Check the SMS and try again.';
+  }
+  if (code === 'auth/session-expired' || code === 'auth/code-expired') {
+    return 'The code expired. Tap "Send a new code".';
+  }
+  if (code === 'auth/quota-exceeded') {
+    return 'SMS limit reached for now. Please try again later.';
+  }
+  if (code === 'auth/missing-client-identifier' || code === 'auth/app-not-authorized' || code === 'auth/notification-not-forwarded') {
+    console.log('[FirebaseAuth] iOS phone auth setup error:', code, err?.message);
+    return 'We could not send the SMS from this device. Please try again or use Google sign-in.';
+  }
   if (Platform.OS === 'ios' && code.includes('phone')) {
-    return `${err.message || 'Phone auth failed'}. Ensure APNs is configured in Firebase.`;
+    console.log('[FirebaseAuth] iOS phone auth error:', code, err?.message);
+    return err?.message || 'Could not send the code. Please try again.';
   }
   return err?.message || 'Authentication failed';
 }

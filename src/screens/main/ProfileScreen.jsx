@@ -4,6 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import {
   Card,
   Icon,
+  IconTile,
   ListCard,
   ListRow,
   PageTitle,
@@ -23,6 +24,7 @@ import { toLocalISODate } from '../../utils/date';
 import { bmiOf, calorieGoalsOf, fmt, goalLabel, primaryGoalOf } from '../../utils/profileTargets';
 import { kgToLb, useUnits } from '../../services/unitsService';
 import { streakFrom } from './TodayScreen';
+import { getPeriodSettings, isPeriodFlow } from '../../services/periodTrackingService';
 
 const SHADES = [colors.surface3, colors.ring, colors.label3, colors.ink];
 const WEEKS = 18;
@@ -109,7 +111,8 @@ function Heatmap({ map }) {
   );
 }
 
-function MonthCalendar({ map }) {
+/** Activity month; days with a logged period get a pink dot. */
+function MonthCalendar({ map, periodLogs, onOpenCycle }) {
   const now = new Date();
   const [cursor, setCursor] = useState({ y: now.getFullYear(), m: now.getMonth() });
   const todayIso = toLocalISODate(now);
@@ -117,13 +120,16 @@ function MonthCalendar({ map }) {
   const lead = (first.getDay() + 6) % 7;
   const daysIn = new Date(cursor.y, cursor.m + 1, 0).getDate();
   let activeCount = 0;
+  let periodCount = 0;
   const cells = [];
   for (let i = 0; i < lead; i++) cells.push(null);
   for (let d = 1; d <= daysIn; d++) {
     const iso = toLocalISODate(new Date(cursor.y, cursor.m, d, 12));
     const on = map[iso]?.level > 0;
     if (on) activeCount += 1;
-    cells.push({ d, iso, on, today: iso === todayIso, future: iso > todayIso });
+    const period = isPeriodFlow(periodLogs?.[iso]?.flow);
+    if (period) periodCount += 1;
+    cells.push({ d, iso, on, period, today: iso === todayIso, future: iso > todayIso });
   }
   const isCurrent = cursor.y === now.getFullYear() && cursor.m === now.getMonth();
   const shift = (delta) =>
@@ -180,34 +186,57 @@ function MonthCalendar({ map }) {
                 >
                   {c.d}
                 </Txt>
+                {c.period ? <View style={styles.periodDot} /> : null}
               </View>
             ) : null}
           </View>
         ))}
       </View>
+      {periodLogs ? (
+        <Pressable
+          onPress={onOpenCycle}
+          accessibilityRole="button"
+          accessibilityLabel="Open cycle tracking"
+          style={({ pressed }) => [styles.legend, pressed && { opacity: 0.7 }]}
+        >
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: colors.ink }]} />
+            <Txt style={styles.meta12}>Active</Txt>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: colors.pink }]} />
+            <Txt style={styles.meta12}>
+              Period{periodCount ? ` · ${periodCount} ${periodCount === 1 ? 'day' : 'days'}` : ''}
+            </Txt>
+          </View>
+        </Pressable>
+      ) : null}
     </Card>
   );
 }
 
 export default function ProfileScreen({ navigation }) {
-  const { user, logout } = useAuth();
+  const { user, logout, gymLinked } = useAuth();
   const units = useUnits();
   const [profile, setProfile] = useState(null);
   const [photo, setPhoto] = useState(null);
   const [map, setMap] = useState({});
   const [steps, setSteps] = useState(10000);
   const [water, setWater] = useState(3);
+  const [cycle, setCycle] = useState(null);
 
   useFocusEffect(
     useCallback(() => {
       (async () => {
-        const [p, ph, m, s, w] = await Promise.all([
+        const [p, ph, m, s, w, pt] = await Promise.all([
           fetchProfile().catch(() => null),
           getProfilePhoto().catch(() => null),
           getActivityMap().catch(() => ({})),
           getStepsGoal().catch(() => 10000),
           getWaterGoal().catch(() => 3),
+          getPeriodSettings().catch(() => null),
         ]);
+        setCycle(pt);
         setProfile(p);
         setPhoto(p?.avatarUrl || ph);
         setMap(m);
@@ -232,10 +261,11 @@ export default function ProfileScreen({ navigation }) {
   const goal = goalLabel(primaryGoalOf(profile), 'short');
   const perWeek = Number(profile?.workoutsPerWeek) || null;
   const subtitle = [goal, perWeek ? `${perWeek}× a week` : null].filter(Boolean).join(' · ') || 'Set your goal in Settings';
-  const { bmi } = bmiOf(profile);
+  const { bmi, category: bmiCat } = bmiOf(profile);
   const kg = Number(profile?.weightKg) || 0;
   const cg = calorieGoalsOf(profile);
   const streak = streakFrom(map);
+  const female = String(profile?.gender || '').toLowerCase() === 'female';
   const stepsLabel = steps >= 1000 ? `${Math.round(steps / 100) / 10}k`.replace('.0k', 'k') : String(steps);
 
   return (
@@ -277,7 +307,7 @@ export default function ProfileScreen({ navigation }) {
 
       <View style={styles.tiles}>
         <StatTile tone="lime" label="Streak" value={streak} unit={streak === 1 ? 'day' : 'days'} size={22} />
-        <StatTile label="BMI" value={bmi ? bmi.toFixed(1) : '—'} size={22} />
+        <StatTile label="BMI" value={bmi ? bmi.toFixed(1) : '—'} note={bmiCat} size={22} />
         <StatTile
           label="Weight"
           value={kg ? (units === 'imperial' ? kgToLb(kg) : Math.round(kg * 10) / 10) : '—'}
@@ -304,9 +334,29 @@ export default function ProfileScreen({ navigation }) {
       </View>
 
       <Heatmap map={map} />
-      <MonthCalendar map={map} />
+      <MonthCalendar
+        map={map}
+        periodLogs={female && cycle?.enabled ? cycle.logs : null}
+        onOpenCycle={() => navigation.navigate('PeriodTrackingScreen')}
+      />
 
       <ListCard>
+        <ListRow
+          left={<IconTile name="gym" bg={gymLinked ? colors.lime : colors.surface2} />}
+          title="My gym"
+          subtitle={gymLinked ? 'Synced · switch gym' : 'Link or switch your gym'}
+          chevron
+          onPress={() => navigation.navigate('MyGym')}
+        />
+        {female ? (
+          <ListRow
+            left={<IconTile name="cycle" bg={colors.pinkSoft} color={colors.pink} />}
+            title="Cycle tracking"
+            subtitle={cycle?.enabled ? 'Periods, predictions and symptoms' : 'Turn on to track your period'}
+            chevron
+            onPress={() => navigation.navigate('PeriodTrackingScreen')}
+          />
+        ) : null}
         <ListRow title="Edit profile" chevron onPress={() => navigation.navigate('PersonalDetails')} />
         <ListRow title="Log out" danger last onPress={confirmLogout} />
       </ListCard>
@@ -355,4 +405,8 @@ const styles = StyleSheet.create({
   dayCell: { width: `${100 / 7}%`, alignItems: 'center' },
   day: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   dayText: { fontSize: 14, fontWeight: '500' },
+  periodDot: { position: 'absolute', bottom: 3, width: 6, height: 6, borderRadius: 3, backgroundColor: colors.pink },
+  legend: { flexDirection: 'row', justifyContent: 'center', gap: 16 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
 });

@@ -1,0 +1,455 @@
+/**
+ * Live walk / run tracking: time, steps, distance and calories, shown in the app and in a
+ * notification while it runs (like the gym "workout in progress" notification).
+ *
+ *   Android  pinned notification, refreshed every few seconds, with Pause / Resume and Finish
+ *   iPhone   Live Activity on the lock screen and Dynamic Island; the clock ticks on its own,
+ *            steps and calories refresh while the app is open
+ *
+ * Steps come from the phone's step sensor: on iPhone the system pedometer is asked for the
+ * exact count between two times (works after the app was in the background); on Android
+ * the live step counter is added up while the session runs.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
+import { isRunningInExpoGo } from 'expo';
+import { Pedometer } from 'expo-sensors';
+import LiveActivity from '../../modules/workout-live-activity';
+import { toLocalISODate } from '../utils/date';
+import { saveWorkoutLog } from './workoutLogService';
+import { markDayActive } from './activityCalendarService';
+import {
+  compactRoute,
+  currentRoute,
+  finishRoute,
+  onRouteChange,
+  pauseRoute,
+  restoreRoute,
+  resumeRoute,
+  routeMeters,
+  startRoute,
+} from './routeTracker';
+
+const KEY = 'fitsera_cardio_active_v1';
+const NOTIF_ID = 'fitsera-cardio-live';
+const CATEGORY = 'cardio-live';
+const CATEGORY_PAUSED = 'cardio-live-paused';
+// v2 (default importance, silent): visible on the lock screen on every phone; same id the
+// native workout notification uses.
+const CHANNEL = 'workout-live-v2';
+
+export const CARDIO_KINDS = {
+  walk: { label: 'Walk', icon: 'walk', met: 3.5, perStep: 1, stride: 0.414 },
+  run: { label: 'Run', icon: 'run', met: 9.8, perStep: 1.35, stride: 0.65 },
+};
+
+let N = null;
+if (!isRunningInExpoGo()) {
+  try {
+    N = require('expo-notifications');
+  } catch {
+    N = null;
+  }
+}
+
+/* ---------------------------------------------------------------- state */
+
+/**
+ * Session: { kind, startedAt, bodyKg, heightCm, paused, segmentStart, activeMs, steps }
+ *   activeMs  time from finished (un-paused) segments
+ *   steps     steps from finished segments
+ *   segmentStart  when the current running segment began (null while paused)
+ */
+let session = null;
+let liveSteps = 0; // steps in the current segment
+let pedoSub = null;
+let ticker = null;
+let notifyTimer = null;
+const listeners = new Set();
+let gpsMeters = 0; // distance along the GPS route, when there is one
+let gpsOn = false;
+
+onRouteChange((segs) => {
+  gpsMeters = routeMeters(segs);
+});
+
+export function onCardioChange(fn) {
+  listeners.add(fn);
+  fn(snapshot());
+  return () => listeners.delete(fn);
+}
+
+const emit = () => {
+  const snap = snapshot();
+  listeners.forEach((fn) => fn(snap));
+};
+
+const save = () => AsyncStorage.setItem(KEY, JSON.stringify(session)).catch(() => {});
+
+/** Numbers for display: { active, kind, paused, elapsedSec, steps, km, kcal }. */
+export function snapshot() {
+  if (!session) return { active: false };
+  const k = CARDIO_KINDS[session.kind] || CARDIO_KINDS.walk;
+  const running = session.paused ? 0 : Date.now() - (session.segmentStart || Date.now());
+  const elapsedSec = Math.max(0, Math.round((session.activeMs + running) / 1000));
+  const steps = Math.max(0, Math.round(session.steps + (session.paused ? 0 : liveSteps)));
+  const kg = Number(session.bodyKg) || 70;
+  const strideM = session.heightCm ? (Number(session.heightCm) / 100) * k.stride : k.stride * 1.7;
+  const stepKm = (steps * strideM) / 1000;
+  // The GPS route is the better distance once there is enough of it.
+  const km = gpsMeters > 50 ? gpsMeters / 1000 : stepKm;
+  // Same per-step estimate as the daily total, scaled up for running; time-based when the
+  // phone has no step sensor.
+  const perStep = (kg * 0.0005 + 0.02) * k.perStep;
+  const kcal = steps > 0 ? steps * perStep : (k.met * kg * elapsedSec) / 3600;
+  return {
+    active: true,
+    kind: session.kind,
+    label: k.label,
+    paused: Boolean(session.paused),
+    startedAt: session.startedAt,
+    elapsedSec,
+    steps,
+    km: Math.round(km * 100) / 100,
+    kcal: Math.round(kcal),
+    gps: gpsOn,
+    // min per km, once there is a real distance
+    paceSec: km > 0.05 ? Math.round(elapsedSec / km) : null,
+  };
+}
+
+export const clock = (sec) => {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const mm = h ? String(m).padStart(2, '0') : String(m);
+  return `${h ? `${h}:` : ''}${mm}:${String(s).padStart(2, '0')}`;
+};
+
+/* ---------------------------------------------------------------- steps */
+
+async function stepsBetween(from, to) {
+  if (Platform.OS !== 'ios') return null;
+  try {
+    const r = await Pedometer.getStepCountAsync(new Date(from), new Date(to));
+    return r?.steps ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function startSteps() {
+  stopSteps();
+  liveSteps = 0;
+  try {
+    if (!(await Pedometer.isAvailableAsync())) return;
+    const perm = await Pedometer.getPermissionsAsync().catch(() => null);
+    if (perm && perm.status !== 'granted') {
+      const asked = await Pedometer.requestPermissionsAsync().catch(() => null);
+      if (asked && asked.status !== 'granted') return; // time-based calories instead
+    }
+  } catch {
+    return;
+  }
+  if (Platform.OS === 'ios') {
+    // Count since the segment began, straight from the system (exact after backgrounding).
+    pedoSub = Pedometer.watchStepCount(() => {
+      refreshIosSteps();
+    });
+    refreshIosSteps();
+  } else {
+    pedoSub = Pedometer.watchStepCount(({ steps }) => {
+      liveSteps = steps || 0;
+    });
+  }
+}
+
+async function refreshIosSteps() {
+  if (!session || session.paused || !session.segmentStart) return;
+  const n = await stepsBetween(session.segmentStart, Date.now());
+  if (n != null) liveSteps = n;
+}
+
+function stopSteps() {
+  pedoSub?.remove?.();
+  pedoSub = null;
+}
+
+/* --------------------------------------------------------- notification */
+
+let opener = null;
+/** The navigator registers how to open the walk / run screen from a notification tap. */
+export function setCardioOpener(fn) {
+  opener = fn;
+}
+
+let ready = false;
+async function setupNotifications() {
+  if (!N || ready) return;
+  ready = true;
+  try {
+    if (Platform.OS === 'android') {
+      await N.setNotificationChannelAsync(CHANNEL, {
+        name: 'Workout in progress',
+        importance: N.AndroidImportance.DEFAULT,
+        sound: null,
+        enableVibrate: false,
+        showBadge: false,
+      });
+      await N.deleteNotificationChannelAsync?.('workout-live').catch(() => {});
+    }
+    const finish = { identifier: 'finish', buttonTitle: 'Finish', options: { opensAppToForeground: true } };
+    await N.setNotificationCategoryAsync(CATEGORY, [
+      { identifier: 'pause', buttonTitle: 'Pause', options: { opensAppToForeground: false } },
+      finish,
+    ]);
+    await N.setNotificationCategoryAsync(CATEGORY_PAUSED, [
+      { identifier: 'resume', buttonTitle: 'Resume', options: { opensAppToForeground: false } },
+      finish,
+    ]);
+    N.addNotificationResponseReceivedListener((res) => {
+      if (res?.notification?.request?.content?.data?.kind !== CATEGORY) return;
+      const a = res.actionIdentifier;
+      if (a === 'pause') pauseCardio();
+      else if (a === 'resume') resumeCardio();
+      // 'Finish' or a tap opens the app on the walk / run screen, where it's confirmed.
+      else opener?.();
+    });
+  } catch (e) {
+    console.log('[Cardio] notification setup failed:', e?.message);
+  }
+}
+
+const liveActivityOn = () => {
+  try {
+    return Boolean(LiveActivity?.cardioStart && LiveActivity?.isSupported?.());
+  } catch {
+    return false;
+  }
+};
+
+const toLive = (snap) =>
+  JSON.stringify({
+    kind: snap.label,
+    // The lock screen clock runs from here, shifted so paused time doesn't count.
+    timerStart: Date.now() - snap.elapsedSec * 1000,
+    elapsedSec: snap.elapsedSec,
+    steps: snap.steps,
+    km: snap.km.toFixed(2),
+    kcal: snap.kcal,
+    paused: snap.paused,
+  });
+
+async function postNotification() {
+  const snap = snapshot();
+  if (!snap.active) return;
+  if (liveActivityOn()) {
+    await LiveActivity.cardioUpdate(toLive(snap)).catch(() => {});
+    return;
+  }
+  if (!N) return;
+  const title = `${snap.label} ${snap.paused ? 'paused' : 'in progress'} · ${clock(snap.elapsedSec)}`;
+  const body = `${snap.steps.toLocaleString('en-IN')} steps · ${snap.km.toFixed(2)} km · ${snap.kcal} kcal`;
+  try {
+    await N.scheduleNotificationAsync({
+      identifier: NOTIF_ID,
+      content: {
+        title,
+        body,
+        data: { kind: CATEGORY },
+        categoryIdentifier: snap.paused ? CATEGORY_PAUSED : CATEGORY,
+        sticky: true,
+        autoDismiss: false,
+        sound: false,
+        priority: 'low',
+        interruptionLevel: 'passive',
+      },
+      trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
+    });
+  } catch (e) {
+    console.log('[Cardio] notification failed:', e?.message);
+  }
+}
+
+async function clearNotification() {
+  if (LiveActivity?.cardioEnd) await LiveActivity.cardioEnd().catch(() => {});
+  if (N) await N.dismissNotificationAsync(NOTIF_ID).catch(() => {});
+}
+
+function startLoops() {
+  stopLoops();
+  ticker = setInterval(() => {
+    if (Platform.OS === 'ios') refreshIosSteps();
+    emit();
+  }, 1000);
+  // Android shows the clock in the notification text, so refresh it often. The iPhone
+  // Live Activity ticks by itself; only steps / calories need pushing.
+  notifyTimer = setInterval(postNotification, Platform.OS === 'android' ? 5000 : 15000);
+}
+
+function stopLoops() {
+  clearInterval(ticker);
+  clearInterval(notifyTimer);
+  ticker = null;
+  notifyTimer = null;
+}
+
+/* -------------------------------------------------------------- actions */
+
+export async function startCardio(kind, { bodyKg, heightCm } = {}) {
+  if (session) return snapshot();
+  await setupNotifications();
+  session = {
+    kind: CARDIO_KINDS[kind] ? kind : 'walk',
+    startedAt: Date.now(),
+    segmentStart: Date.now(),
+    bodyKg: Number(bodyKg) || 70,
+    heightCm: Number(heightCm) || null,
+    paused: false,
+    activeMs: 0,
+    steps: 0,
+  };
+  await save();
+  await startSteps();
+  gpsMeters = 0;
+  startRoute()
+    .then((ok) => {
+      gpsOn = ok;
+      emit();
+    })
+    .catch(() => {});
+  startLoops();
+  const snap = snapshot();
+  if (liveActivityOn()) await LiveActivity.cardioStart(toLive(snap)).catch(() => {});
+  else await postNotification();
+  emit();
+  return snap;
+}
+
+/** Close the running segment into the totals. */
+async function closeSegment() {
+  if (!session || session.paused) return;
+  if (Platform.OS === 'ios') await refreshIosSteps();
+  session.activeMs += Date.now() - (session.segmentStart || Date.now());
+  session.steps += liveSteps;
+  liveSteps = 0;
+  session.segmentStart = null;
+}
+
+export async function pauseCardio() {
+  if (!session || session.paused) return;
+  await closeSegment();
+  session.paused = true;
+  stopSteps();
+  pauseRoute().catch(() => {});
+  await save();
+  emit();
+  await postNotification();
+}
+
+export async function resumeCardio() {
+  if (!session || !session.paused) return;
+  session.paused = false;
+  session.segmentStart = Date.now();
+  await save();
+  await startSteps();
+  resumeRoute().catch(() => {});
+  emit();
+  await postNotification();
+}
+
+/** Stop, save to the workout history (counts for the streak and today's burn). */
+export async function finishCardio() {
+  if (!session) return null;
+  await closeSegment();
+  session.paused = true;
+  const snap = snapshot();
+  const kind = session.kind;
+  const bodyKg = session.bodyKg;
+  stopSteps();
+  stopLoops();
+  session = null;
+  const route = compactRoute(await finishRoute().catch(() => []));
+  gpsMeters = 0;
+  gpsOn = false;
+  snap.route = route;
+  await AsyncStorage.removeItem(KEY).catch(() => {});
+  await clearNotification();
+  emit();
+  if (snap.elapsedSec >= 60 || snap.steps >= 100) {
+    // Steps already count towards the day's burn, so only the extra a run burns over
+    // walking those steps goes in as workout calories.
+    const walkKcal = snap.steps * ((Number(bodyKg) || 70) * 0.0005 + 0.02);
+    const date = toLocalISODate(new Date(snap.startedAt));
+    await saveWorkoutLog({
+      date,
+      dayName: snap.label,
+      planName: 'Cardio',
+      durationMin: Math.max(1, Math.round(snap.elapsedSec / 60)),
+      kcal: Math.max(0, Math.round(snap.kcal - (snap.steps ? walkKcal : 0))),
+      cardio: { kind, steps: snap.steps, km: snap.km, kcal: snap.kcal, seconds: snap.elapsedSec, route },
+      exercises: [],
+    });
+    markDayActive(date, 2).catch(() => {});
+  }
+  return snap;
+}
+
+export async function discardCardio() {
+  stopSteps();
+  stopLoops();
+  session = null;
+  await finishRoute().catch(() => {});
+  gpsMeters = 0;
+  gpsOn = false;
+  await AsyncStorage.removeItem(KEY).catch(() => {});
+  await clearNotification();
+  emit();
+}
+
+/**
+ * Pick up a session that was running when the app was closed. iPhone recovers the steps
+ * from the system pedometer; on Android steps taken while the app was closed are lost.
+ */
+let restoring = null;
+export function restoreCardio() {
+  if (!restoring) restoring = doRestore().finally(() => (restoring = null));
+  return restoring;
+}
+
+async function doRestore() {
+  if (session) return snapshot();
+  try {
+    const raw = await AsyncStorage.getItem(KEY);
+    if (!raw) return snapshot();
+    const saved = JSON.parse(raw);
+    if (!saved?.startedAt || Date.now() - saved.startedAt > 12 * 3600 * 1000) {
+      await AsyncStorage.removeItem(KEY);
+      return snapshot();
+    }
+    session = saved;
+    gpsMeters = routeMeters(await currentRoute().catch(() => []));
+    restoreRoute(session.paused)
+      .then(() => {
+        gpsOn = true;
+        emit();
+      })
+      .catch(() => {});
+    await setupNotifications();
+    if (!session.paused) {
+      if (Platform.OS === 'android') {
+        // The old counter is gone; start a fresh segment so nothing is double counted.
+        session.activeMs += Date.now() - (session.segmentStart || Date.now());
+        session.segmentStart = Date.now();
+        await save();
+      }
+      await startSteps();
+      startLoops();
+    }
+    await postNotification();
+    emit();
+  } catch {
+    /* nothing to restore */
+  }
+  return snapshot();
+}

@@ -4,6 +4,7 @@
  * Plan shape (also used for trainer and custom plans):
  *   meals: [{ key, label, items: [{ name, qty, calories, protein, carbs, fat }] }]
  */
+import { goalFamily } from '../utils/profileTargets';
 
 // [name, per-serving amount, unit, kcal, protein, carbs, fat]
 const F = {
@@ -253,7 +254,8 @@ function buildPlan(def, targetKcal) {
 }
 
 /** Plans for this diet type, best fit for the goal first, scaled to the calorie target. */
-export function suggestDiets({ dietType = 'VEG', primaryGoal, calories } = {}) {
+export function suggestDiets({ dietType = 'VEG', primaryGoal: goal, calories } = {}) {
+  const primaryGoal = goalFamily(goal);
   const type = String(dietType || 'VEG').toUpperCase();
   return PLANS.filter((p) => p.types.includes(type))
     .map((p, i) => {

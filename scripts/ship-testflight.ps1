@@ -13,4 +13,4 @@ eas credentials:configure-build -p ios -e production
 Write-Host "==> Starting iOS production build + auto-submit to TestFlight..." -ForegroundColor Cyan
 eas build -p ios --profile production --auto-submit --no-wait
 
-Write-Host "Done. Watch progress: https://expo.dev/accounts/ashwich/projects/fitsera-app/builds" -ForegroundColor Green
+Write-Host "Done. Watch progress: https://expo.dev/accounts/fitsera/projects/fitsera-app/builds" -ForegroundColor Green

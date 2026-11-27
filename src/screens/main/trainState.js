@@ -113,3 +113,29 @@ export async function nextWorkoutSummary() {
     subtitle: `${(day.exercises || []).length} exercises · about ${estimateMinutes(day)} min`,
   };
 }
+
+/* ------------------------------------------------------------ my programs */
+
+const MY_PROGRAMS_KEY = 'fitsera_my_programs_v1';
+
+/** Programs the person built themselves: [{ id, name, days, updatedAt }], newest first. */
+export async function getMyPrograms() {
+  try {
+    return JSON.parse((await AsyncStorage.getItem(MY_PROGRAMS_KEY)) || '[]');
+  } catch {
+    return [];
+  }
+}
+
+export async function saveMyProgram({ id, name, days }) {
+  const list = await getMyPrograms();
+  const program = { id: id || `mine_${Date.now().toString(36)}`, name, days, updatedAt: Date.now() };
+  const next = [program, ...list.filter((p) => p.id !== program.id)];
+  await AsyncStorage.setItem(MY_PROGRAMS_KEY, JSON.stringify(next)).catch(() => {});
+  return program;
+}
+
+export async function deleteMyProgram(id) {
+  const list = await getMyPrograms();
+  await AsyncStorage.setItem(MY_PROGRAMS_KEY, JSON.stringify(list.filter((p) => p.id !== id))).catch(() => {});
+}

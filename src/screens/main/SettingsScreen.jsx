@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Platform, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   Heading,
@@ -18,7 +18,16 @@ import { useAuth } from '../../context/AuthContext';
 import { fetchProfile } from '../../api/services/profileService';
 import { deleteAccount } from '../../api/services/authService';
 import { getStepsGoal } from '../../services/healthService';
-import { areRemindersEnabled, getWaterGoal, setupWaterReminders } from '../../services/waterIntakeService';
+import { STORE_NAME } from '../../services/healthStore';
+import { TimeSheet, timeLabel } from '../../components/ui/DateField';
+import { getWaterGoal } from '../../services/waterIntakeService';
+import {
+  getReminderPrefs,
+  hasPermission,
+  updateReminderPrefs,
+  WATER_INTERVALS,
+  openPopupSettings,
+} from '../../services/notificationService';
 import { formatWeight, setUnits, useUnits } from '../../services/unitsService';
 import { calorieGoalsOf, fmt, goalLabel, primaryGoalOf } from '../../utils/profileTargets';
 import { getReadableError } from '../../utils/apiError';
@@ -30,6 +39,8 @@ export default function SettingsScreen({ navigation }) {
   const [steps, setSteps] = useState(null);
   const [water, setWater] = useState(null);
   const [notif, setNotif] = useState(false);
+  const [rem, setRem] = useState(null); // reminder prefs
+  const [pickWorkoutTime, setPickWorkoutTime] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   useFocusEffect(
@@ -39,30 +50,38 @@ export default function SettingsScreen({ navigation }) {
           fetchProfile().catch(() => null),
           getStepsGoal().catch(() => null),
           getWaterGoal().catch(() => null),
-          areRemindersEnabled().catch(() => false),
+          Promise.all([getReminderPrefs(), hasPermission()]).catch(() => [null, false]),
         ]);
         setProfile(p);
         setSteps(s);
         setWater(w);
-        setNotif(!!n);
+        const [prefs, granted] = n;
+        setRem(prefs);
+        setNotif(Boolean(prefs?.enabled && granted));
       })();
     }, []),
   );
 
+  const notifOff = () =>
+    Alert.alert('Notifications are off', 'Allow notifications for Fitsera in your phone settings.', [
+      { text: 'Not now', style: 'cancel' },
+      { text: 'Open settings', onPress: () => Linking.openSettings() },
+    ]);
+
   const toggleNotif = async (on) => {
     setNotif(on);
-    try {
-      await setupWaterReminders(on, 2);
-      if (on && !(await areRemindersEnabled())) {
-        setNotif(false);
-        Alert.alert('Notifications are off', 'Allow notifications for Fitsera in your phone settings.', [
-          { text: 'Not now', style: 'cancel' },
-          { text: 'Open settings', onPress: () => Linking.openSettings() },
-        ]);
-      }
-    } catch {
-      setNotif(!on);
+    const { granted } = await updateReminderPrefs({ enabled: on });
+    setRem(await getReminderPrefs());
+    if (on && !granted) {
+      setNotif(false);
+      notifOff();
     }
+  };
+
+  const toggleReminder = async (key, on) => {
+    setRem((r) => ({ ...r, [key]: on }));
+    const { granted } = await updateReminderPrefs({ [key]: on });
+    if (on && !granted) notifOff();
   };
 
   const confirmDelete = () =>
@@ -127,10 +146,85 @@ export default function SettingsScreen({ navigation }) {
       <Section title="App">
         <ListCard>
           <ListRow
+            title="Fitsera Premium"
+            subtitle="Food scanning, insights and more"
+            chevron
+            onPress={() => navigation.navigate('Premium')}
+          />
+          <ListRow
+            title="Watch & health data"
+            subtitle={`Heart rate, SpO2, sleep and workouts via ${STORE_NAME}`}
+            chevron
+            onPress={() => navigation.navigate('ConnectDevices')}
+          />
+          <ListRow
             title="Notifications"
-            subtitle="Water reminders every 2 hours"
+            subtitle="Water, meal and workout reminders"
             right={<Switch value={notif} onChange={toggleNotif} label="Notifications" />}
           />
+          {notif && rem ? (
+            <>
+              <ListRow
+                title="Water"
+                subtitle={rem.water ? `Every ${rem.waterEveryHours || 3} hours · stops when goal is met` : 'Off'}
+                right={<Switch value={rem.water} onChange={(v) => toggleReminder('water', v)} label="Water reminders" />}
+              />
+              {rem.water ? (
+                <ListRow
+                  title="Water reminder every"
+                  right={
+                    <Segmented
+                      inset
+                      value={Number(rem.waterEveryHours) || 3}
+                      onChange={async (h) => {
+                        setRem((r) => ({ ...r, waterEveryHours: h }));
+                        await updateReminderPrefs({ waterEveryHours: h });
+                      }}
+                      options={WATER_INTERVALS.map((h) => ({ value: h, label: `${h}h` }))}
+                    />
+                  }
+                />
+              ) : null}
+              {Platform.OS === 'android' ? (
+                <ListRow
+                  title="Pop-up reminders"
+                  subtitle="Turn on floating notifications"
+                  chevron
+                  onPress={openPopupSettings}
+                />
+              ) : null}
+              <ListRow
+                title="Meal logging"
+                subtitle="Skipped for meals you've already logged"
+                right={<Switch value={rem.meals} onChange={(v) => toggleReminder('meals', v)} label="Meal reminders" />}
+              />
+              <ListRow
+                title="Workout"
+                subtitle={rem.workout ? `Daily at ${timeLabel(rem.workoutHour ?? 18, rem.workoutMinute || 0)}` : 'Off'}
+                right={<Switch value={rem.workout} onChange={(v) => toggleReminder('workout', v)} label="Workout reminders" />}
+              />
+              {rem.workout ? (
+                <ListRow
+                  title="Workout reminder time"
+                  value={timeLabel(rem.workoutHour ?? 18, rem.workoutMinute || 0)}
+                  chevron
+                  onPress={() => setPickWorkoutTime(true)}
+                />
+              ) : null}
+              <TimeSheet
+                visible={pickWorkoutTime}
+                title="Workout reminder"
+                hour={rem.workoutHour ?? 18}
+                minute={rem.workoutMinute || 0}
+                onClose={() => setPickWorkoutTime(false)}
+                onSet={async (h, m) => {
+                  setRem((r) => ({ ...r, workoutHour: h, workoutMinute: m }));
+                  await updateReminderPrefs({ workoutHour: h, workoutMinute: m });
+                  setRem(await getReminderPrefs());
+                }}
+              />
+            </>
+          ) : null}
           <ListRow
             title="Units"
             last

@@ -3,62 +3,53 @@ import { Alert, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   Button,
-  Card,
   ListCard,
   ListRow,
   Pill,
   Screen,
   Section,
-  Segmented,
   Stepper,
   TopBar,
   Txt,
-  WeekBars,
 } from '../../components/ui';
+import HistoryCard from '../../components/charts/HistoryCard';
+import CardioRow from '../../components/home/CardioRow';
 import { colors } from '../../theme/opengym';
 import {
   getCalorieBurnGoal,
   getStepsGoal,
-  getStepsHistory,
+  getStepsRange,
   getTodaySteps,
   setCalorieBurnGoal,
   setStepsGoal,
 } from '../../services/healthService';
-import { fmt, lastSevenDayLetters } from '../../utils/profileTargets';
+import { fmt } from '../../utils/profileTargets';
 
 export default function ActivityScreen({ navigation }) {
   const [steps, setSteps] = useState(0);
   const [goal, setGoal] = useState(10000);
   const [kcal, setKcal] = useState(400);
-  const [range, setRange] = useState('week');
-  const [history, setHistory] = useState([]);
+  const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
       (async () => {
-        const [s, g, k, h] = await Promise.all([
+        const [s, g, k] = await Promise.all([
           getTodaySteps().catch(() => 0),
           getStepsGoal().catch(() => 10000),
           getCalorieBurnGoal().catch(() => 400),
-          getStepsHistory(30).catch(() => ({})),
         ]);
         setSteps(s || 0);
         setGoal(g || 10000);
         setKcal(k || 400);
-        const values = Object.values(h);
-        if (values.length) values[values.length - 1] = Math.max(values[values.length - 1], s || 0);
-        setHistory(values);
+        setReloadKey((n) => n + 1);
         setDirty(false);
       })();
     }, []),
   );
 
-  const shown = range === 'week' ? history.slice(-7) : history;
-  const max = Math.max(goal, ...shown, 1);
-  const total = shown.reduce((t, v) => t + v, 0);
-  const avg = shown.length ? Math.round(total / shown.length) : 0;
   const pct = goal ? Math.min(100, Math.round((steps / goal) * 100)) : 0;
   const toGo = steps >= goal ? 'Goal reached' : `${fmt(goal - steps)} to go`;
 
@@ -83,39 +74,18 @@ export default function ActivityScreen({ navigation }) {
         </View>
       </View>
 
-      <Card style={{ gap: 20 }}>
-        <View style={styles.cardHead}>
-          <Txt style={styles.cardTitle}>{range === 'week' ? 'Last 7 days' : 'Last 30 days'}</Txt>
-          <Segmented
-            inset
-            value={range}
-            onChange={setRange}
-            options={[
-              { value: 'week', label: 'Week' },
-              { value: 'month', label: 'Month' },
-            ]}
-          />
-        </View>
-        <View>
-          <View style={styles.goalLine} />
-          <WeekBars
-            values={shown.map((v) => v / max)}
-            labels={range === 'week' ? lastSevenDayLetters() : null}
-            height={range === 'week' ? 144 : 120}
-            gap={range === 'week' ? 12 : 3}
-          />
-        </View>
-        <View style={styles.totals}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Txt style={styles.cap}>{range === 'week' ? 'Weekly total' : 'Monthly total'}</Txt>
-            <Txt style={styles.totalValue}>{fmt(total)}</Txt>
-          </View>
-          <View style={[{ flex: 1, gap: 2 }, styles.totalRight]}>
-            <Txt style={styles.cap}>Daily average</Txt>
-            <Txt style={styles.totalValue}>{fmt(avg)}</Txt>
-          </View>
-        </View>
-      </Card>
+      <CardioRow navigation={navigation} />
+
+      <HistoryCard
+        load={getStepsRange}
+        reloadKey={reloadKey}
+        format={fmt}
+        goal={goal}
+        stats={[
+          ['Total', 'total'],
+          ['Daily average', 'avg'],
+        ]}
+      />
 
       <Section title="Daily goals">
         <ListCard>
@@ -169,11 +139,4 @@ const styles = StyleSheet.create({
   caption: { fontSize: 14, color: colors.label2 },
   display: { fontSize: 64, fontWeight: '600', letterSpacing: -2.5, lineHeight: 70, includeFontPadding: false },
   heroMeta: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
-  cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  cardTitle: { fontSize: 16, fontWeight: '600' },
-  goalLine: { position: 'absolute', left: 0, right: 0, top: 4, borderTopWidth: 1, borderStyle: 'dashed', borderColor: colors.ring },
-  totals: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: colors.sep, paddingTop: 16 },
-  totalRight: { paddingLeft: 16, borderLeftWidth: 1, borderLeftColor: colors.sep },
-  cap: { fontSize: 12, color: colors.label2 },
-  totalValue: { fontSize: 22, fontWeight: '600' },
 });

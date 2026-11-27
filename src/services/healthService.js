@@ -3,64 +3,27 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { toLocalISODate } from '../utils/date';
+import * as HealthStore from './healthStore';
+import { workoutKcalOn } from './workoutLogService';
 
 const STEPS_KEY = 'fitsera_steps_data';
 const CALORIES_KEY = 'fitsera_calories_data';
 const STEPS_GOAL_KEY = 'fitsera_steps_goal';
 
-// Try to import react-native-health (requires native build)
-let AppleHealthKit = null;
-let GoogleFit = null;
-let isHealthKitAvailable = false;
-let isHealthKitInitialized = false;
-
-// Check if we're in Expo Go (which doesn't support native modules)
+// Native health data lives in ./healthStore (Health Connect on Android, Apple Health on iOS).
+// This file keeps the phone-sensor fallback for people who haven't connected a store.
 const isExpoGo = Constants.executionEnvironment === 'storeClient' || Constants.appOwnership === 'expo';
 
 export const HEALTH_NATIVE_UNAVAILABLE_MESSAGE =
-  'Apple Health / Google Fit need a development build (not Expo Go). Using on-device step sensors when available.';
+  'Apple Health / Health Connect need a development build (not Expo Go). Using on-device step sensors when available.';
 
 /** Clear user-facing status when native health APIs are unavailable. */
 export function getHealthAvailabilityMessage() {
-  if (isExpoGo) {
-    return HEALTH_NATIVE_UNAVAILABLE_MESSAGE;
-  }
-  if (!isHealthKitAvailable) {
-    return 'Native Health / Google Fit module is unavailable on this build. Using device sensors for steps.';
-  }
-  return '';
+  return isExpoGo ? HEALTH_NATIVE_UNAVAILABLE_MESSAGE : '';
 }
 
 export function isNativeHealthAvailable() {
-  return isHealthKitAvailable && !isExpoGo;
-}
-
-try {
-  if (isExpoGo) {
-    console.log('[HealthService] ⚠️ Running in Expo Go - react-native-health requires a development build');
-    console.log('[HealthService] To use HealthKit/Google Fit, create a development build:');
-    console.log('[HealthService]   1. Run: npx expo prebuild');
-    console.log('[HealthService]   2. Run: npx expo run:ios (or run:android)');
-    console.log('[HealthService] Using fallback accelerometer method for now');
-    isHealthKitAvailable = false;
-  } else if (Platform.OS === 'ios') {
-    const RNHealth = require('react-native-health');
-    // react-native-health exports AppleHealthKit as default
-    AppleHealthKit = RNHealth.default || RNHealth;
-    console.log('[HealthService] ✅ AppleHealthKit loaded:', !!AppleHealthKit);
-    isHealthKitAvailable = !!AppleHealthKit;
-  } else if (Platform.OS === 'android') {
-    const RNHealth = require('react-native-health');
-    // For Android, react-native-health uses GoogleFit
-    GoogleFit = RNHealth.GoogleFit || RNHealth.default || RNHealth;
-    console.log('[HealthService] ✅ GoogleFit loaded:', !!GoogleFit);
-    isHealthKitAvailable = !!GoogleFit;
-  }
-} catch (error) {
-  console.log('[HealthService] ⚠️ react-native-health not available (requires native build)');
-  console.log('[HealthService] Error details:', error.message);
-  console.log('[HealthService] Using fallback accelerometer method');
-  isHealthKitAvailable = false;
+  return !isExpoGo;
 }
 
 // Initialize sensors (fallback method)
@@ -176,190 +139,39 @@ const saveStepsForToday = async (steps) => {
   }
 };
 
-// Initialize HealthKit/Google Fit permissions
+const AUTO_PROMPT_KEY = 'fitsera_health_auto_prompted';
+
+/**
+ * Returns true when steps come from the health store (Health Connect / Apple Health).
+ * Both platforms show the permission sheet automatically on first launch. On Android we
+ * only auto-ask once: Health Connect stops showing the sheet after repeated denials, so
+ * later attempts go through the "Connect your watch" card / Settings instead.
+ */
 export const initializeHealthKit = async () => {
-  console.log('[HealthService] initializeHealthKit called');
-  console.log('[HealthService] isHealthKitAvailable:', isHealthKitAvailable);
-  console.log('[HealthService] Platform.OS:', Platform.OS);
-  
-  if (!isHealthKitAvailable) {
-    console.log('[HealthService]', getHealthAvailabilityMessage() || 'HealthKit/Google Fit not available');
-    console.log('[HealthService] Falling back to accelerometer-based step tracking');
-    return false;
-  }
-
-  if (isHealthKitInitialized) {
-    console.log('[HealthService] HealthKit/Google Fit already initialized');
-    return true;
-  }
-
   try {
-    if (Platform.OS === 'ios' && AppleHealthKit) {
-      console.log('[HealthService] Initializing Apple HealthKit...');
-      const permissions = {
-        permissions: {
-          read: [
-            AppleHealthKit.Constants.Permissions.StepCount,
-            AppleHealthKit.Constants.Permissions.DistanceWalkingRunning,
-          ],
-          write: [],
-        },
-      };
-
-      return new Promise((resolve) => {
-        AppleHealthKit.initHealthKit(permissions, (error) => {
-          if (error) {
-            console.error('[HealthService] HealthKit initialization error:', error);
-            console.error('[HealthService] Error details:', JSON.stringify(error, null, 2));
-            resolve(false);
-          } else {
-            console.log('[HealthService] ✅ HealthKit initialized successfully');
-            isHealthKitInitialized = true;
-            resolve(true);
-          }
-        });
-      });
-    } else if (Platform.OS === 'android' && GoogleFit) {
-      console.log('[HealthService] Initializing Google Fit...');
-      
-      return new Promise((resolve) => {
-        // Check if already authorized
-        GoogleFit.isAuthorized()
-          .then((authorized) => {
-            if (authorized) {
-              console.log('[HealthService] ✅ Google Fit already authorized');
-              isHealthKitInitialized = true;
-              resolve(true);
-            } else {
-              console.log('[HealthService] Requesting Google Fit authorization...');
-              // Request authorization
-              return GoogleFit.authorize({
-                scopes: [
-                  'https://www.googleapis.com/auth/fitness.activity.read',
-                  'https://www.googleapis.com/auth/fitness.activity.write',
-                ],
-              });
-            }
-          })
-          .then((result) => {
-            if (result && result.success !== false) {
-              console.log('[HealthService] ✅ Google Fit authorized successfully');
-              isHealthKitInitialized = true;
-              resolve(true);
-            } else {
-              console.error('[HealthService] Google Fit authorization failed:', result);
-              resolve(false);
-            }
-          })
-          .catch((error) => {
-            console.error('[HealthService] Google Fit authorization error:', error);
-            console.error('[HealthService] Error details:', JSON.stringify(error, null, 2));
-            resolve(false);
-          });
-      });
+    if (await HealthStore.isConnected()) return true;
+    if (Platform.OS === 'ios') return await HealthStore.connect();
+    if (Platform.OS === 'android') {
+      const { state } = await HealthStore.getStatus();
+      if (state !== 'disconnected') return false; // not installed / needs update: card handles it
+      if ((await AsyncStorage.getItem(AUTO_PROMPT_KEY)) === '1') return false;
+      await AsyncStorage.setItem(AUTO_PROMPT_KEY, '1');
+      return await HealthStore.connect();
     }
-    console.log('[HealthService] No health kit available for platform');
-    return false;
   } catch (error) {
-    console.error('[HealthService] Error initializing health kit:', error);
-    console.error('[HealthService] Error stack:', error.stack);
-    return false;
+    console.log('[HealthService] health store init failed:', error?.message);
   }
-};
-
-// Get steps from HealthKit/Google Fit
-const getStepsFromHealthKit = async () => {
-  if (!isHealthKitAvailable) {
-    console.log('[HealthService] HealthKit not available');
-    return null;
-  }
-
-  if (!isHealthKitInitialized) {
-    console.log('[HealthService] HealthKit not initialized yet');
-    return null;
-  }
-
-  try {
-    const today = new Date();
-    const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const endOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59);
-
-    console.log('[HealthService] Fetching steps from native health app...');
-    console.log('[HealthService] Date range:', startOfDay.toISOString(), 'to', endOfDay.toISOString());
-
-    if (Platform.OS === 'ios' && AppleHealthKit) {
-      return new Promise((resolve) => {
-        const options = {
-          startDate: startOfDay.toISOString(),
-          endDate: endOfDay.toISOString(),
-        };
-
-        console.log('[HealthService] Calling AppleHealthKit.getStepCount with options:', options);
-        
-        AppleHealthKit.getStepCount(options, (error, results) => {
-          if (error) {
-            console.error('[HealthService] ❌ Error getting steps from HealthKit:', error);
-            console.error('[HealthService] Error details:', JSON.stringify(error, null, 2));
-            resolve(null);
-          } else {
-            const steps = results?.value || 0;
-            console.log('[HealthService] ✅ Steps from HealthKit:', steps);
-            console.log('[HealthService] Full results:', JSON.stringify(results, null, 2));
-            resolve(Math.round(steps));
-          }
-        });
-      });
-    } else if (Platform.OS === 'android' && GoogleFit) {
-      return new Promise((resolve) => {
-        console.log('[HealthService] Calling GoogleFit.getDailyStepCountSamples...');
-        
-        GoogleFit.getDailyStepCountSamples({
-          startDate: startOfDay.toISOString(),
-          endDate: endOfDay.toISOString(),
-        })
-          .then((samples) => {
-            console.log('[HealthService] Google Fit samples received:', JSON.stringify(samples, null, 2));
-            let totalSteps = 0;
-            if (samples && Array.isArray(samples) && samples.length > 0) {
-              samples.forEach((sample) => {
-                if (sample.steps && Array.isArray(sample.steps)) {
-                  sample.steps.forEach((step) => {
-                    totalSteps += step.value || 0;
-                  });
-                } else if (sample.value) {
-                  totalSteps += sample.value;
-                }
-              });
-            }
-            console.log('[HealthService] ✅ Steps from Google Fit:', totalSteps);
-            resolve(Math.round(totalSteps));
-          })
-          .catch((error) => {
-            console.error('[HealthService] ❌ Error getting steps from Google Fit:', error);
-            console.error('[HealthService] Error details:', JSON.stringify(error, null, 2));
-            resolve(null);
-          });
-      });
-    }
-    return null;
-  } catch (error) {
-    console.error('[HealthService] ❌ Exception in getStepsFromHealthKit:', error);
-    console.error('[HealthService] Error stack:', error.stack);
-    return null;
-  }
+  return false;
 };
 
 export const getTodaySteps = async () => {
   try {
-    // Try to get steps from HealthKit/Google Fit first
-    if (isHealthKitAvailable) {
-      const healthKitSteps = await getStepsFromHealthKit();
-      if (healthKitSteps !== null && healthKitSteps !== undefined) {
-        // Save to local storage for backup
-        const today = toLocalISODate();
-        await saveStepsForToday(healthKitSteps);
-        return healthKitSteps;
-      }
+    // Store total is de-duplicated across the phone and any watch that syncs to it.
+    const storeSteps = await HealthStore.getTodayStepsFromStore();
+    if (storeSteps != null) {
+      await saveStepsForToday(storeSteps);
+      stepCount = storeSteps;
+      return storeSteps;
     }
 
     // iOS: refresh from system pedometer history. Android: use live tracker + storage.
@@ -475,20 +287,55 @@ export const calculateCaloriesBurned = async (steps, profile) => {
   }
 };
 
+/**
+ * Steps + logged gym workouts. When a watch measured the day too, take the larger of the two
+ * so a workout the watch already counted isn't added twice.
+ */
+const combineBurn = (watchKcal, stepKcal, workoutKcal) => {
+  const estimate = Math.round((stepKcal || 0) + (workoutKcal || 0));
+  return watchKcal != null ? Math.max(watchKcal, estimate) : estimate;
+};
+
 export const getTodayCaloriesBurned = async (profile) => {
   try {
-    const steps = await getTodaySteps();
-    return await calculateCaloriesBurned(steps, profile);
+    const [{ activeKcal } = {}, steps, lifted] = await Promise.all([
+      HealthStore.getTodayActivity().catch(() => ({})),
+      getTodaySteps(),
+      workoutKcalOn(toLocalISODate()).catch(() => 0),
+    ]);
+    return combineBurn(activeKcal, await calculateCaloriesBurned(steps, profile), lifted);
   } catch (error) {
     console.error('Error getting calories burned:', error);
     return 0;
   }
 };
 
+/**
+ * Daily steps between two dates: [{ date, value | null }], oldest first.
+ * From Health Connect / Apple Health when connected, else what the phone counted.
+ */
+export const getStepsRange = async (start, end) => {
+  const keys = [];
+  for (const d = new Date(start); d < end; d.setDate(d.getDate() + 1)) keys.push(toLocalISODate(d));
+  let list = await HealthStore.getDailyMetric('steps', start, end).catch(() => null);
+  if (!list) {
+    const stored = JSON.parse((await AsyncStorage.getItem(STEPS_KEY).catch(() => null)) || '{}');
+    list = keys.map((date) => ({ date, value: stored[date] || null }));
+  }
+  const today = toLocalISODate();
+  if (keys.includes(today)) {
+    const live = await getTodaySteps().catch(() => 0);
+    list = list.map((x) => (x.date === today ? { ...x, value: Math.max(x.value || 0, live || 0) || null } : x));
+  }
+  return list;
+};
+
 
 /** { 'YYYY-MM-DD': steps } for the last `days` days, oldest first. */
 export const getStepsHistory = async (days = 30) => {
   try {
+    const fromStore = await HealthStore.getDailySteps(days).catch(() => null);
+    if (fromStore) return fromStore;
     const storedData = await AsyncStorage.getItem(STEPS_KEY);
     const stepsData = storedData ? JSON.parse(storedData) : {};
     const out = {};
@@ -502,5 +349,35 @@ export const getStepsHistory = async (days = 30) => {
   } catch (error) {
     console.error('Error getting steps history:', error);
     return {};
+  }
+};
+
+/** Steps on a given 'YYYY-MM-DD' (today goes through the live tracker). */
+export const getStepsForDate = async (iso) => {
+  if (iso === toLocalISODate()) return getTodaySteps();
+  try {
+    const [y, m, d] = iso.split('-').map(Number);
+    const fromStore = await HealthStore.getStepsForDay(new Date(y, m - 1, d, 12)).catch(() => null);
+    if (fromStore != null) return fromStore;
+    const stored = JSON.parse((await AsyncStorage.getItem(STEPS_KEY)) || '{}');
+    return stored[iso] || 0;
+  } catch {
+    return 0;
+  }
+};
+
+/** Calories burned on a given day: watch-measured when available, else estimated from steps. */
+export const getCaloriesBurnedForDate = async (iso, profile, steps) => {
+  if (iso === toLocalISODate()) return getTodayCaloriesBurned(profile);
+  try {
+    const [y, m, d] = iso.split('-').map(Number);
+    const [{ activeKcal } = {}, lifted] = await Promise.all([
+      HealthStore.getTodayActivity(new Date(y, m - 1, d, 12)).catch(() => ({})),
+      workoutKcalOn(iso).catch(() => 0),
+    ]);
+    const stepKcal = await calculateCaloriesBurned(steps ?? (await getStepsForDate(iso)), profile);
+    return combineBurn(activeKcal, stepKcal, lifted);
+  } catch {
+    return 0;
   }
 };

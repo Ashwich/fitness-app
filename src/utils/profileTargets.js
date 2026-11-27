@@ -15,12 +15,23 @@ const parseJson = (v) => {
   return v || null;
 };
 
+/**
+ * Goals, from losing the most to gaining the most. Each has its own calorie change and
+ * protein (see GOAL_ENGINE in autoGoals.js), so "get lean" isn't squeezed into lose-weight
+ * or build-muscle. `family` is the older 4-goal value, used by diet / program suggestions.
+ */
 export const GOALS = [
-  { value: 'weight_loss', label: 'Lose weight', short: 'Losing weight' },
-  { value: 'weight_gain', label: 'Gain weight', short: 'Gaining weight' },
-  { value: 'muscle_gain', label: 'Build muscle', short: 'Building muscle' },
-  { value: 'maintenance', label: 'Maintain', short: 'Staying fit' },
+  { value: 'weight_loss', label: 'Lose fat', short: 'Losing fat', family: 'weight_loss', sub: 'Steady fat loss, about 0.5 kg a week' },
+  { value: 'get_lean', label: 'Get lean', short: 'Getting lean', family: 'weight_loss', sub: 'Lose the last few kilos, keep your muscle' },
+  { value: 'recomp', label: 'Tone up', short: 'Toning up', family: 'maintenance', sub: 'Same weight, less fat and more muscle' },
+  { value: 'maintenance', label: 'Stay fit', short: 'Staying fit', family: 'maintenance', sub: 'Keep your weight, eat for health' },
+  { value: 'performance', label: 'Sport & stamina', short: 'Training for sport', family: 'maintenance', sub: 'Fuel running, cycling and sport' },
+  { value: 'muscle_gain', label: 'Build muscle', short: 'Building muscle', family: 'muscle_gain', sub: 'Lean gain, slow and mostly muscle' },
+  { value: 'weight_gain', label: 'Gain weight', short: 'Gaining weight', family: 'weight_gain', sub: 'For underweight or hard gainers' },
 ];
+
+/** The older 4-goal value for a goal (diet / program suggestions and the backend goalType). */
+export const goalFamily = (primaryGoal) => GOALS.find((g) => g.value === primaryGoal)?.family || primaryGoal;
 
 export const ACTIVITY_LEVELS = [
   { value: 'sedentary', label: 'Mostly sitting', sub: 'Little or no exercise' },
@@ -45,12 +56,10 @@ export const DIET_TYPES = [
 export const SESSION_LENGTHS = [30, 45, 60, 90];
 
 /** Backend stores goalType as gain | loss | maintain for diet templates. */
-export const goalTypeFor = (primaryGoal) =>
-  primaryGoal === 'weight_loss'
-    ? 'loss'
-    : primaryGoal === 'weight_gain' || primaryGoal === 'muscle_gain'
-      ? 'gain'
-      : 'maintain';
+export const goalTypeFor = (primaryGoal) => {
+  const family = goalFamily(primaryGoal);
+  return family === 'weight_loss' ? 'loss' : family === 'weight_gain' || family === 'muscle_gain' ? 'gain' : 'maintain';
+};
 
 export function primaryGoalOf(profile) {
   const fg = parseJson(profile?.fitnessGoals);

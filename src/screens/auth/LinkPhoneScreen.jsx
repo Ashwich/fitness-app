@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, StyleSheet, View } from 'react-native';
 import {
   Button,
   Card,
@@ -32,8 +32,8 @@ const pretty = (e164) => (e164 ? e164.replace(/^\+91(\d{5})(\d{5})$/, '+91 $1 $2
  */
 export default function LinkPhoneScreen({ navigation, route }) {
   const fromSettings = Boolean(route?.params?.fromSettings);
-  const { linkPhoneForGym, skipPhoneLink } = useAuth();
-  const [step, setStep] = useState('phone'); // phone | code | merge
+  const { linkPhoneForGym, skipPhoneLink, finishPhoneLink } = useAuth();
+  const [step, setStep] = useState('phone'); // phone | code | merge | done
   const [phone, setPhone] = useState('');
   const [e164, setE164] = useState(null);
   const [code, setCode] = useState('');
@@ -43,9 +43,17 @@ export default function LinkPhoneScreen({ navigation, route }) {
   const confirmation = useRef(null);
   const idToken = useRef(null);
   const canVerify = isFirebaseNativeReady();
+  const codeRef = useRef('');
+  codeRef.current = code;
+  const verifyRef = useRef(null);
 
   const done = (result) => {
-    if (fromSettings) navigation.goBack();
+    if (fromSettings) {
+      navigation.goBack();
+      return result;
+    }
+    // Brief "verified" moment, then glide into the app (gym or not — nothing to wait for).
+    setStep('done');
     return result;
   };
 
@@ -93,8 +101,9 @@ export default function LinkPhoneScreen({ navigation, route }) {
     }
   };
 
-  const verify = async () => {
+  const verify = async (typed) => {
     setError('');
+    const code = typeof typed === 'string' ? typed : codeRef.current;
     if (code.trim().length < 6) {
       setError('Enter the 6-digit code');
       return;
@@ -110,6 +119,8 @@ export default function LinkPhoneScreen({ navigation, route }) {
       setBusy(false);
     }
   };
+
+  verifyRef.current = verify;
 
   const merge = async () => {
     setError('');
@@ -131,8 +142,10 @@ export default function LinkPhoneScreen({ navigation, route }) {
 
   const leave = fromSettings ? () => navigation.goBack() : skipPhoneLink;
 
+  if (step === 'done') return <Verified onFinish={finishPhoneLink} />;
+
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <>
       <Screen
         header={
           <TopBar
@@ -144,8 +157,8 @@ export default function LinkPhoneScreen({ navigation, route }) {
         {step === 'phone' ? (
           <>
             <Heading
-              title={fromSettings ? 'Phone number' : 'Link your gym phone'}
-              subtitle="Use the number your gym has on file so your membership, check-ins and trainer plans sync. We'll text you a code to confirm it."
+              title={fromSettings ? 'Phone number' : 'Add your phone number'}
+              subtitle="Links your gym membership. We'll text you a code."
             />
             <Field
               label="Mobile number"
@@ -157,6 +170,8 @@ export default function LinkPhoneScreen({ navigation, route }) {
               onChangeText={setPhone}
               maxLength={16}
               autoFocus
+              returnKeyType="send"
+              onSubmitEditing={sendCode}
             />
             <ErrorBox message={error} />
             <Button title={canVerify ? 'Send code' : 'Save number'} onPress={sendCode} loading={busy} />
@@ -166,7 +181,7 @@ export default function LinkPhoneScreen({ navigation, route }) {
 
         {step === 'code' ? (
           <>
-            <Heading title="Enter the code" subtitle={`We sent a 6-digit code to ${pretty(e164)}.`} />
+            <Heading title="Enter the code" subtitle={`Sent to ${pretty(e164)}`} />
             <Field
               label="Code"
               placeholder="123456"
@@ -174,7 +189,11 @@ export default function LinkPhoneScreen({ navigation, route }) {
               textContentType="oneTimeCode"
               autoComplete="sms-otp"
               value={code}
-              onChangeText={(t) => setCode(t.replace(/\D/g, ''))}
+              onChangeText={(t) => {
+                const c = t.replace(/\D/g, '');
+                setCode(c);
+                if (c.length === 6 && !busy) setTimeout(() => verifyRef.current?.(c), 0);
+              }}
               maxLength={6}
               autoFocus
               inputStyle={styles.code}
@@ -189,7 +208,7 @@ export default function LinkPhoneScreen({ navigation, route }) {
           <>
             <Heading
               title="You already have an account"
-              subtitle={`${pretty(e164)} is used by another Fitsera account. Merge it into the account you're signed in with so everything is in one place.`}
+              subtitle={`${pretty(e164)} has its own account. Merge them into one.`}
             />
             <Card style={{ gap: 12 }}>
               <View style={styles.otherHead}>
@@ -212,9 +231,7 @@ export default function LinkPhoneScreen({ navigation, route }) {
               <ListRow title="Gym membership" value={other?.gymLinked ? 'Linked' : 'None'} last />
             </ListCard>
             <Txt style={styles.note}>
-              Your current details stay; anything missing is filled from the other account. Food logged on the same day
-              is combined. The other account is then closed — sign in with Google or this number to reach the merged
-              account.
+              Nothing is lost. Afterwards, Google and this number both open the same account.
             </Txt>
             <ErrorBox message={error} />
             <Button title="Merge accounts" onPress={merge} loading={busy} />
@@ -222,11 +239,49 @@ export default function LinkPhoneScreen({ navigation, route }) {
           </>
         ) : null}
       </Screen>
-    </KeyboardAvoidingView>
+    </>
+  );
+}
+
+/** Check mark that pops in, holds, then fades the screen out before the app appears. */
+function Verified({ onFinish }) {
+  const scale = useRef(new Animated.Value(0.4)).current;
+  const fade = useRef(new Animated.Value(0)).current;
+  const out = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    Animated.sequence([
+      Animated.parallel([
+        Animated.spring(scale, { toValue: 1, friction: 5, tension: 120, useNativeDriver: true }),
+        Animated.timing(fade, { toValue: 1, duration: 260, useNativeDriver: true }),
+      ]),
+      Animated.delay(650),
+      Animated.timing(out, { toValue: 0, duration: 280, easing: Easing.in(Easing.quad), useNativeDriver: true }),
+    ]).start(() => onFinish?.());
+  }, [scale, fade, out, onFinish]);
+  return (
+    <Animated.View style={[styles.done, { opacity: out }]}>
+      <Animated.View style={[styles.doneDot, { transform: [{ scale }] }]}>
+        <Icon name="check" size={40} color={colors.ink} strokeWidth={2.5} />
+      </Animated.View>
+      <Animated.View style={{ opacity: fade, alignItems: 'center', gap: 6 }}>
+        <Txt style={styles.doneTitle}>Number verified</Txt>
+        <Txt style={styles.meta}>Setting things up…</Txt>
+      </Animated.View>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
+  done: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, backgroundColor: colors.bg },
+  doneDot: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: colors.lime,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  doneTitle: { fontSize: 22, fontWeight: '700' },
   code: { fontSize: 24, letterSpacing: 8, fontWeight: '600' },
   otherHead: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   otherIcon: {

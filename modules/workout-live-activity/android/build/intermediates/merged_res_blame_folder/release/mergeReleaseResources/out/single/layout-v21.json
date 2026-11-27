@@ -1,0 +1,18 @@
+[
+    {
+        "merged": "com.fitsera.workoutlive.workout-live-activity-release-9:/layout-v21/notification_template_icon_group.xml",
+        "source": "com.fitsera.workoutlive.workout-live-activity-core-1.13.1-2:/layout-v21/notification_template_icon_group.xml"
+    },
+    {
+        "merged": "com.fitsera.workoutlive.workout-live-activity-release-9:/layout-v21/notification_action_tombstone.xml",
+        "source": "com.fitsera.workoutlive.workout-live-activity-core-1.13.1-2:/layout-v21/notification_action_tombstone.xml"
+    },
+    {
+        "merged": "com.fitsera.workoutlive.workout-live-activity-release-9:/layout-v21/notification_template_custom_big.xml",
+        "source": "com.fitsera.workoutlive.workout-live-activity-core-1.13.1-2:/layout-v21/notification_template_custom_big.xml"
+    },
+    {
+        "merged": "com.fitsera.workoutlive.workout-live-activity-release-9:/layout-v21/notification_action.xml",
+        "source": "com.fitsera.workoutlive.workout-live-activity-core-1.13.1-2:/layout-v21/notification_action.xml"
+    }
+]

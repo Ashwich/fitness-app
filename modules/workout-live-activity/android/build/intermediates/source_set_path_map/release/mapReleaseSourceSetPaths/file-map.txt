@@ -1,0 +1,13 @@
+com.fitsera.workoutlive.workout-live-activity-startup-runtime-1.1.1-0 C:\Users\Lenovo\.gradle\caches\9.3.1\transforms\171bfe0ffeec1491f256aba5b4e5a214\workspace\transformed\startup-runtime-1.1.1\res
+com.fitsera.workoutlive.workout-live-activity-profileinstaller-1.3.0-1 C:\Users\Lenovo\.gradle\caches\9.3.1\transforms\283e2b3d3eee61c6f084252796c10e9b\workspace\transformed\profileinstaller-1.3.0\res
+com.fitsera.workoutlive.workout-live-activity-core-1.13.1-2 C:\Users\Lenovo\.gradle\caches\9.3.1\transforms\2fb728990ea1d74ae37d7748bb2b2a4b\workspace\transformed\core-1.13.1\res
+com.fitsera.workoutlive.workout-live-activity-annotation-experimental-1.4.0-3 C:\Users\Lenovo\.gradle\caches\9.3.1\transforms\6125b613523eda48087863651cff40ae\workspace\transformed\annotation-experimental-1.4.0\res
+com.fitsera.workoutlive.workout-live-activity-lifecycle-runtime-2.6.2-4 C:\Users\Lenovo\.gradle\caches\9.3.1\transforms\64bbc47fe9daf0e141d3e749fe7cc099\workspace\transformed\lifecycle-runtime-2.6.2\res
+com.fitsera.workoutlive.workout-live-activity-core-runtime-2.2.0-5 C:\Users\Lenovo\.gradle\caches\9.3.1\transforms\8b0b063504d0f25ba1742bf869162f59\workspace\transformed\core-runtime-2.2.0\res
+com.fitsera.workoutlive.workout-live-activity-pngs-6 E:\Aronexs\fitsera-app\modules\workout-live-activity\android\build\generated\res\pngs\release
+com.fitsera.workoutlive.workout-live-activity-resValues-7 E:\Aronexs\fitsera-app\modules\workout-live-activity\android\build\generated\res\resValues\release
+com.fitsera.workoutlive.workout-live-activity-mergeReleaseResources-8 E:\Aronexs\fitsera-app\modules\workout-live-activity\android\build\intermediates\incremental\release\mergeReleaseResources\merged.dir
+com.fitsera.workoutlive.workout-live-activity-mergeReleaseResources-9 E:\Aronexs\fitsera-app\modules\workout-live-activity\android\build\intermediates\incremental\release\mergeReleaseResources\stripped.dir
+com.fitsera.workoutlive.workout-live-activity-release-10 E:\Aronexs\fitsera-app\modules\workout-live-activity\android\build\intermediates\merged_res\release\mergeReleaseResources
+com.fitsera.workoutlive.workout-live-activity-main-11 E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\main\res
+com.fitsera.workoutlive.workout-live-activity-release-12 E:\Aronexs\fitsera-app\modules\workout-live-activity\android\src\release\res

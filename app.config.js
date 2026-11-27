@@ -1,11 +1,16 @@
 // Expo automatically loads EXPO_PUBLIC_* variables from .env file
 const GOOGLE_IOS_URL_SCHEME =
   'com.googleusercontent.apps.732410775120-300ov04tjiphubomuavdmr431vf960r4';
+// Firebase phone auth on iOS: when the silent-push check can't run, Firebase falls back
+// to a reCAPTCHA web flow that returns to the app via this scheme (the "Encoded App ID",
+// GOOGLE_APP_ID with ':' → '-'). Without it the OTP is never sent.
+const FIREBASE_ENCODED_APP_ID = 'app-1-732410775120-ios-de07925c8f21b4e146b355';
 
 export default {
   expo: {
     name: 'Fitsera',
     slug: 'fitsera-app',
+    owner: 'fitsera',
     version: '1.3.0',
     orientation: 'portrait',
     icon: './assets/icon.png',
@@ -17,19 +22,22 @@ export default {
       googleServicesFile: './GoogleService-Info.plist',
       infoPlist: {
         NSHealthShareUsageDescription:
-          'This app needs access to your health data to track your steps and fitness activities.',
+          'Fitsera reads steps, heart rate, resting heart rate, HRV, blood oxygen, sleep and workouts from Apple Health — including data synced from your Apple Watch, Noise, boAt, Whoop or other wearable — to show your vitals and activity.',
         NSHealthUpdateUsageDescription:
-          'This app needs access to update your health data for step tracking.',
+          'Fitsera only reads your health data; it does not write anything to Apple Health.',
         ITSAppUsesNonExemptEncryption: false,
         UIBackgroundModes: ['remote-notification'],
+        // Workout Live Activity on the lock screen / Dynamic Island (targets/workout-live).
+        NSSupportsLiveActivities: true,
         CFBundleURLTypes: [
           {
-            CFBundleURLSchemes: [GOOGLE_IOS_URL_SCHEME],
+            CFBundleURLSchemes: [GOOGLE_IOS_URL_SCHEME, FIREBASE_ENCODED_APP_ID],
           },
         ],
       },
       entitlements: {
         'com.apple.developer.healthkit': true,
+        'com.apple.developer.healthkit.access': [],
         'aps-environment': 'production',
       },
     },
@@ -41,6 +49,20 @@ export default {
         foregroundImage: './assets/adaptive-icon.png',
         backgroundColor: '#FFFFFF',
       },
+      // Health Connect read access (steps, vitals, sleep, workouts from any synced watch).
+      permissions: [
+        'android.permission.health.READ_STEPS',
+        'android.permission.health.READ_DISTANCE',
+        'android.permission.health.READ_ACTIVE_CALORIES_BURNED',
+        'android.permission.health.READ_HEART_RATE',
+        'android.permission.health.READ_RESTING_HEART_RATE',
+        'android.permission.health.READ_HEART_RATE_VARIABILITY',
+        'android.permission.health.READ_OXYGEN_SATURATION',
+        'android.permission.health.READ_SLEEP',
+        'android.permission.health.READ_EXERCISE',
+        // Phone step counter for live walk / run tracking.
+        'android.permission.ACTIVITY_RECOGNITION',
+      ],
     },
     web: {
       favicon: './assets/favicon.png',
@@ -67,6 +89,27 @@ export default {
         },
       ],
       'expo-secure-store',
+      [
+        // Walk / run route on the map. Android records through a foreground service with a
+        // notification, so only "while using the app" location is needed (no background
+        // location permission); iPhone uses the location background mode.
+        'expo-location',
+        {
+          locationWhenInUsePermission:
+            'Fitsera uses your location to draw your walk or run on the map, like a route tracker. It is only used while you record an activity.',
+          locationAlwaysAndWhenInUsePermission:
+            'Fitsera uses your location to draw your walk or run on the map, also while your phone is locked during the activity.',
+          isIosBackgroundLocationEnabled: true,
+          isAndroidForegroundServiceEnabled: true,
+          isAndroidBackgroundLocationEnabled: false,
+        },
+      ],
+      [
+        'expo-sensors',
+        {
+          motionPermission: 'Fitsera counts your steps during walks and runs you start in the app.',
+        },
+      ],
       [
         'expo-font',
         {
@@ -95,7 +138,20 @@ export default {
         },
       ],
       '@react-native-community/datetimepicker',
+      // Health Connect permission-rationale activity + permission delegate (Android only).
+      'react-native-health-connect',
       'expo-sharing',
+      [
+        'expo-image-picker',
+        {
+          cameraPermission: 'Fitsera uses the camera to scan your meal and work out its calories and macros.',
+          photosPermission: 'Fitsera opens your photos so you can scan a picture of your meal.',
+          microphonePermission: false,
+        },
+      ],
+      // Fitsera Premium subscriptions (App Store / Google Play billing).
+      'expo-iap',
+      '@bacons/apple-targets',
       'expo-status-bar',
       [
         'expo-notifications',
@@ -112,6 +168,8 @@ export default {
           },
           android: {
             usesCleartextTraffic: false,
+            // Health Connect requires Android 8.0+.
+            minSdkVersion: 26,
           },
         },
       ],

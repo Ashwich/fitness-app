@@ -1,5 +1,14 @@
 import { apiClient } from '../client';
 
+// A logged meal cancels today's reminder for it (lazy require: notificationService reads the diary).
+const mealLogged = () => {
+  try {
+    require('../../services/notificationService').remindersChanged();
+  } catch {
+    /* reminders are best effort */
+  }
+};
+
 /**
  * Diary Service - Handles nutrition diary entries
  * Tracks breakfast, brunch, dinner and calculates totals
@@ -69,6 +78,7 @@ export const getDiaryEntry = async (date = null) => {
 export const saveDiaryEntry = async (entry) => {
   try {
     const response = await apiClient.post('/diary', entry);
+    mealLogged();
     return response.data?.data || response.data;
   } catch (error) {
     console.error('[DiaryService] Error saving diary entry:', error);
@@ -85,6 +95,7 @@ export const saveDiaryEntry = async (entry) => {
 export const updateDiaryEntry = async (date, entry) => {
   try {
     const response = await apiClient.put(`/diary/${date}`, entry);
+    mealLogged();
     return response.data?.data || response.data;
   } catch (error) {
     console.error('[DiaryService] Error updating diary entry:', error);
@@ -118,6 +129,7 @@ export const addFoodToMeal = async (mealType, foodItem, date = null) => {
     });
 
     console.log('[DiaryService] Add food response:', response.status, response.data);
+    mealLogged();
 
     // Handle response structure
     let entry = null;
@@ -156,6 +168,7 @@ export const removeFoodFromMeal = async (mealType, foodItemId, date = null) => {
         date,
       },
     });
+    mealLogged();
     return response.data?.data || response.data;
   } catch (error) {
     console.error('[DiaryService] Error removing food from meal:', error);

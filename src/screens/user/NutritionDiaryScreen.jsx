@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
+  Keyboard,
   View,
   Text,
   StyleSheet,
@@ -18,7 +19,19 @@ import { useFocusEffect } from '@react-navigation/native';
 import { ScreenContainer } from '../../components/ScreenContainer';
 import { useAuth } from '../../context/AuthContext';
 import { fetchProfile } from '../../api/services/profileService';
-import { searchFood, getFoodNutrition } from '../../api/services/foodService';
+import { useSelectedDay } from '../../context/SelectedDayContext';
+import {
+  searchFood,
+  searchLocalFoods,
+  getFoodNutrition,
+  getRecentFoods,
+  rememberFood,
+  getMyFoods,
+  saveMyFood,
+  deleteMyFood,
+  myVariantsOf,
+} from '../../api/services/foodService';
+import { FOOD_DB } from '../../data/foodDatabase';
 import {
   getDiaryEntry,
   saveDiaryEntry,
@@ -34,13 +47,97 @@ import { toLocalISODate } from '../../utils/date';
 
 const MEAL_TYPES = {
   breakfast: { label: 'Breakfast', icon: 'sunny-outline', color: colors.orange },
-  brunch: { label: 'Brunch', icon: 'cafe-outline', color: colors.accent },
+  brunch: { label: 'Lunch', icon: 'cafe-outline', color: colors.accent },
   dinner: { label: 'Dinner', icon: 'moon-outline', color: colors.blue },
   snacks: { label: 'Snacks', icon: 'nutrition-outline', color: colors.purple },
 };
 
+const SOURCE_LABEL = {
+  fitsera: 'Fitsera',
+  'fitsera-db': 'Fitsera',
+  indb: 'Fitsera',
+  usda: 'USDA',
+  openfoodfacts: 'Packaged',
+  recent: 'Recent',
+  mine: 'My food',
+};
+
+const isRoti = (food) => /\b(roti|chapati|chapatti|phulka|fulka)\b/i.test(String(food?.name || ''));
+const ROTI_BASE = FOOD_DB.find((f) => f.id === 'ff_chapati_roti');
+const PROTEIN_ROTI = FOOD_DB.find((f) => f.id === 'ff_protein_roti');
+const perServing = (v100, grams) => String(Math.round(((Number(v100) || 0) * grams) / 10) / 10);
+
+/**
+ * The food's natural unit from its serving label: '1 roti' (40 g) -> roti, 40 g each;
+ * '6 pieces' (180 g) -> piece, 30 g each. null when the serving is just a weight.
+ */
+export const servingUnit = (food) => {
+  const label = String(food?.serving?.label || '').trim();
+  const grams = Number(food?.serving?.grams);
+  if (!label || !(grams > 0)) return null;
+  const m = label.match(/^(\d+(?:\.\d+)?|½)\s+(.+)$/); // '2-egg omelette' is one omelette
+  const n = m ? (m[1] === '½' ? 0.5 : parseFloat(m[1])) : 1;
+  let unit = (m ? m[2] : label).trim();
+  if (/^(g|gm|grams?|ml|kg)$/i.test(unit)) return null;
+  if (n > 1 && /[^s]s$/.test(unit)) unit = /ies$/.test(unit) ? unit.replace(/ies$/, 'y') : unit.replace(/s$/, '');
+  const plural = /^(tbsp|tsp|oz|ml)$/i.test(unit)
+    ? unit
+    : /(ss|sh|ch|x)$/.test(unit)
+      ? `${unit}es`
+      : /s$/.test(unit)
+        ? unit
+        : /[^aeiou]y$/.test(unit)
+          ? `${unit.slice(0, -1)}ies`
+          : `${unit}s`;
+  return { one: unit, many: plural, grams: grams / n };
+};
+
+const qtyText = (q) => String(Math.round(q * 100) / 100);
+const unitText = (u, q) => `${qtyText(q)} ${q === 1 ? u.one : u.many}`;
+const halfSteps = (grams, unit) => Math.max(0.5, Math.round((grams / unit.grams) * 2) / 2);
+
+/** Quick amounts: the food's own serving (if known) plus common gram weights. */
+const amountChips = (food) => {
+  const chips = [];
+  if (food?.serving?.grams) chips.push({ label: `${food.serving.label} · ${food.serving.grams} g`, grams: food.serving.grams });
+  if (food?.lastAmount && food.lastAmount !== food?.serving?.grams) chips.push({ label: `Last: ${food.lastAmount} g`, grams: food.lastAmount });
+  [50, 100, 150, 200].forEach((g) => {
+    if (!chips.some((c) => c.grams === g)) chips.push({ label: `${g} g`, grams: g });
+  });
+  return chips;
+};
+
+/**
+ * Android: room to leave under a bottom sheet for the keyboard. Some phones shrink the
+ * modal window when the keyboard opens, others don't; measure how much the window
+ * already shrank and pad only the rest, so the sheet sits right on the keyboard.
+ */
+function useAndroidKeyboardPad() {
+  const [kb, setKb] = useState(0);
+  const [restH, setRestH] = useState(0);
+  const [curH, setCurH] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const show = Keyboard.addListener('keyboardDidShow', (e) => setKb(e?.endCoordinates?.height || 0));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKb(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  const onLayout = (e) => {
+    const h = e.nativeEvent.layout.height;
+    setCurH(h);
+    // Portrait only, so the tallest height seen is the height without the keyboard.
+    setRestH((r) => Math.max(r, h));
+  };
+  const shrunk = restH && curH ? Math.max(0, restH - curH) : 0;
+  return { pad: kb ? Math.max(0, kb - shrunk) : 0, onLayout };
+}
+
 const NutritionDiaryScreen = ({ navigation, route }) => {
   const { user } = useAuth();
+  const kbPad = useAndroidKeyboardPad();
   const [profile, setProfile] = useState(null);
   const [diaryEntry, setDiaryEntry] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -53,17 +150,130 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
   const [selectedMeal, setSelectedMeal] = useState(null);
   const [showFoodModal, setShowFoodModal] = useState(false);
   const [selectedFood, setSelectedFood] = useState(null);
-  const [foodAmount, setFoodAmount] = useState('100'); // Default 100g
+  const [foodAmount, setFoodAmount] = useState('100'); // always grams
+  const [amountMode, setAmountMode] = useState('unit'); // 'unit' (eggs, rotis...) | 'g'
+  const [qty, setQty] = useState('1');
   const [stats, setStats] = useState(null);
-  // Initialize selectedDate to today's date
-  const getTodayDate = () => {
-    const today = new Date();
-    return toLocalISODate(today);
+  const [recentFoods, setRecentFoods] = useState([]);
+  const [myFoods, setMyFoods] = useState([]);
+  const [variants, setVariants] = useState([]);
+  const [macroForm, setMacroForm] = useState(null); // editing "my own macros" for the selected food
+  const searchSeq = useRef(0);
+  const searchTimer = useRef(null);
+
+  // Recently logged foods and the person's own foods appear under the search box.
+  useEffect(() => {
+    if (!showFoodModal) return;
+    getRecentFoods().then(setRecentFoods).catch(() => {});
+    getMyFoods().then(setMyFoods).catch(() => {});
+  }, [showFoodModal]);
+
+  // Other versions of the chosen food: normal / protein roti, and versions they saved.
+  useEffect(() => {
+    setMacroForm(null);
+    if (!selectedFood) {
+      setVariants([]);
+      return;
+    }
+    const roti = isRoti(selectedFood) || isRoti({ name: selectedFood.basedOn });
+    const baseName = roti && ROTI_BASE ? ROTI_BASE.name : selectedFood.basedOn || selectedFood.name;
+    const original = roti ? null : FOOD_DB.find((f) => f.name === baseName);
+    const builtIn = roti ? [ROTI_BASE, PROTEIN_ROTI].filter(Boolean) : original ? [original] : [];
+    myVariantsOf({ name: baseName })
+      .then((mine) => {
+        const list = [...builtIn, ...mine];
+        setVariants(list.length > 1 ? list : []);
+      })
+      .catch(() => setVariants([]));
+  }, [selectedFood]);
+
+  // Swap to another version of the food, keeping how many they're having.
+  const switchVariant = (food) => {
+    if (!food || food.id === selectedFood?.id) return;
+    const unit = servingUnit(food);
+    setSelectedFood(food);
+    if (unit && amountMode === 'unit') {
+      setFoodAmount(String(Math.round((parseFloat(qty) || 1) * unit.grams)));
+    } else if (!unit) {
+      setAmountMode('g');
+    }
   };
+
+  const openMacroEditor = () => {
+    const unit = servingUnit(selectedFood);
+    const grams = unit ? unit.grams : Number(selectedFood?.serving?.grams) || 100;
+    const label = unit ? `1 ${unit.one}` : selectedFood?.serving?.label || `${grams} g`;
+    const baseName = String(selectedFood?.basedOn || selectedFood?.name || 'food');
+    setMacroForm({
+      name:
+        selectedFood?.source === 'mine'
+          ? selectedFood.name
+          : isRoti(selectedFood)
+            ? 'My protein roti'
+            : `My ${baseName.replace(/^My /i, '').toLowerCase()}`,
+      servingLabel: label,
+      servingGrams: String(Math.round(grams)),
+      calories: perServing(selectedFood?.calories, grams),
+      protein: perServing(selectedFood?.protein, grams),
+      carbs: perServing(selectedFood?.carbs, grams),
+      fat: perServing(selectedFood?.fat, grams),
+    });
+  };
+
+  const saveMacroForm = async () => {
+    const f = macroForm;
+    if (!f) return;
+    if (!(parseFloat(f.servingGrams) > 0) || !(parseFloat(f.calories) >= 0)) {
+      Alert.alert('Check the numbers', 'Enter the serving weight in grams and the calories in one serving.');
+      return;
+    }
+    const base = isRoti(selectedFood) && ROTI_BASE ? ROTI_BASE.name : selectedFood?.basedOn || selectedFood?.name;
+    const saved = await saveMyFood({
+      ...f,
+      id: selectedFood?.source === 'mine' ? selectedFood.id : undefined,
+      basedOn: base,
+    });
+    setMyFoods(await getMyFoods());
+    setMacroForm(null);
+    const unit = servingUnit(saved);
+    setSelectedFood(saved);
+    if (unit) {
+      setAmountMode('unit');
+      setFoodAmount(String(Math.round((parseFloat(qty) || 1) * unit.grams)));
+    } else {
+      setAmountMode('g');
+    }
+  };
+
+  const removeMyFood = (food) => {
+    Alert.alert('Delete this food?', `${food.name} will be removed from My foods.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          await deleteMyFood(food.id);
+          setMyFoods(await getMyFoods());
+        },
+      },
+    ]);
+  };
+  // Initialize selectedDate to today's date
+  // The day picked on Home (today unless the user went back in time).
+  const { iso: dayIso } = useSelectedDay();
+  const getTodayDate = () => dayIso;
   const [selectedDate, setSelectedDate] = useState(getTodayDate());
 
-  // Opened from Eat with a meal to add to (e.g. "Add dinner").
+  // Opened from Eat with a meal to add to (e.g. "Add dinner"): go straight to the food
+  // search, and back to Eat once it's added or closed — the diary page isn't shown.
   const addMealParam = route?.params?.addMeal;
+  const direct = useRef(Boolean(addMealParam)).current;
+  const directOpened = useRef(false);
+  useEffect(() => {
+    if (!direct) return;
+    if (selectedMeal) directOpened.current = true;
+    else if (directOpened.current) navigation.goBack();
+  }, [direct, selectedMeal, navigation]);
   useEffect(() => {
     if (addMealParam && MEAL_TYPES[addMealParam]) {
       setSelectedMeal(addMealParam);
@@ -77,23 +287,23 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
   // Helper function to process diary entry (parse JSON strings, ensure arrays, etc.)
   const processDiaryEntry = useCallback((entry) => {
     if (!entry) return null;
-    
+
     // Create a copy to avoid mutating the original
     const processedEntry = { ...entry };
-    
+
     // Ensure meals are arrays (they might be JSON strings or objects)
     try {
-      processedEntry.breakfast = Array.isArray(processedEntry.breakfast) 
-        ? processedEntry.breakfast 
+      processedEntry.breakfast = Array.isArray(processedEntry.breakfast)
+        ? processedEntry.breakfast
         : (processedEntry.breakfast ? (typeof processedEntry.breakfast === 'string' ? JSON.parse(processedEntry.breakfast) : processedEntry.breakfast) : []);
-      processedEntry.brunch = Array.isArray(processedEntry.brunch) 
-        ? processedEntry.brunch 
+      processedEntry.brunch = Array.isArray(processedEntry.brunch)
+        ? processedEntry.brunch
         : (processedEntry.brunch ? (typeof processedEntry.brunch === 'string' ? JSON.parse(processedEntry.brunch) : processedEntry.brunch) : []);
-      processedEntry.dinner = Array.isArray(processedEntry.dinner) 
-        ? processedEntry.dinner 
+      processedEntry.dinner = Array.isArray(processedEntry.dinner)
+        ? processedEntry.dinner
         : (processedEntry.dinner ? (typeof processedEntry.dinner === 'string' ? JSON.parse(processedEntry.dinner) : processedEntry.dinner) : []);
-      processedEntry.snacks = Array.isArray(processedEntry.snacks) 
-        ? processedEntry.snacks 
+      processedEntry.snacks = Array.isArray(processedEntry.snacks)
+        ? processedEntry.snacks
         : (processedEntry.snacks ? (typeof processedEntry.snacks === 'string' ? JSON.parse(processedEntry.snacks) : processedEntry.snacks) : []);
     } catch (e) {
       console.warn('[NutritionDiary] Failed to parse meal arrays:', e);
@@ -102,13 +312,13 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
       processedEntry.dinner = Array.isArray(processedEntry.dinner) ? processedEntry.dinner : [];
       processedEntry.snacks = Array.isArray(processedEntry.snacks) ? processedEntry.snacks : [];
     }
-    
+
     // Ensure totals are numbers
     processedEntry.totalCalories = processedEntry.totalCalories !== undefined && processedEntry.totalCalories !== null ? parseFloat(processedEntry.totalCalories) : 0;
     processedEntry.totalProtein = processedEntry.totalProtein !== undefined && processedEntry.totalProtein !== null ? parseFloat(processedEntry.totalProtein) : 0;
     processedEntry.totalCarbs = processedEntry.totalCarbs !== undefined && processedEntry.totalCarbs !== null ? parseFloat(processedEntry.totalCarbs) : 0;
     processedEntry.totalFat = processedEntry.totalFat !== undefined && processedEntry.totalFat !== null ? parseFloat(processedEntry.totalFat) : 0;
-    
+
     return processedEntry;
   }, []);
 
@@ -119,16 +329,16 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
       console.log('[NutritionDiary] Load already in progress, skipping duplicate call');
       return;
     }
-    
+
     isLoadingRef.current = true;
-    
+
     // Always ensure loading state is managed
     // Clear any existing timeout
     if (loadingTimeoutRef.current) {
       clearTimeout(loadingTimeoutRef.current);
       loadingTimeoutRef.current = null;
     }
-    
+
     try {
       if (showLoading) {
         setLoading(true);
@@ -140,7 +350,7 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
           isLoadingRef.current = false;
         }, 10000);
       }
-      
+
       // Check if user is authenticated before making requests
       if (!user) {
         console.warn('[NutritionDiary] No user found, skipping data load');
@@ -153,7 +363,7 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
         }
         return;
       }
-      
+
       // Load profile for nutrition goals
       try {
         const profileData = await fetchProfile();
@@ -174,7 +384,7 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
       // Use today's date if selectedDate is not set or is invalid
       const dateToFetch = selectedDate || toLocalISODate();
       console.log('[NutritionDiary] Fetching diary entry for date:', dateToFetch);
-      
+
       // getDiaryEntry handles 404s internally and returns null, so no try-catch needed here
       // But we'll wrap it to be safe
       let entry = null;
@@ -187,10 +397,10 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
         // Don't throw - set entry to null and continue
         entry = null;
       }
-      
+
       // Process the entry
       const processedEntry = entry ? processDiaryEntry(entry) : null;
-      
+
       // Always update if we got valid data
       if (processedEntry) {
         console.log('[NutritionDiary] Parsed diary entry:', {
@@ -239,14 +449,14 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
       // Don't show alert for 404 (no entry for date) or auth errors (already handled)
       // Also handle "User not found" errors from backend (which are actually 404s for diary)
       const is404 = error.response?.status === 404;
-      const isUserNotFound = error.response?.data?.error?.includes('User not found') || 
+      const isUserNotFound = error.response?.data?.error?.includes('User not found') ||
                             error.response?.data?.error?.includes('Diary entry not found');
-      
+
       if (!is404 && !isUserNotFound && !error.message?.includes('User authentication failed')) {
         // Only show alert for real errors, not expected 404s
         Alert.alert('Error', getReadableError(error));
       }
-      
+
       // Ensure loading state is cleared even on error
       // Always set diaryEntry to null on initial load if we get an error (to show empty state)
       if (showLoading) {
@@ -280,12 +490,12 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
           loadingTimeoutRef.current = null;
         }
       }
-      
+
       // Always clear the loading flag
       isLoadingRef.current = false;
     }
   }, [selectedDate, processDiaryEntry, user]); // Removed diaryEntry from dependencies to prevent infinite loop
-  
+
   // Set initial date on mount
   useEffect(() => {
     const today = getTodayDate();
@@ -318,7 +528,7 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
       // This ensures data persists when user leaves and comes back
       // Use false to preserve existing data if API call fails
       console.log('[NutritionDiary] Screen focused, reloading data');
-      
+
       // Only reload if we've already completed the initial load
       // This prevents duplicate calls on first focus (initial load is handled by useEffect)
       if (hasLoadedRef.current && !isLoadingRef.current) {
@@ -335,41 +545,44 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
   );
 
   // Search for food
-  const handleSearchFood = async (query) => {
-    if (!query || query.trim().length < 2) {
+  const handleSearchFood = (query) => {
+    clearTimeout(searchTimer.current);
+    const q = (query || '').trim();
+    const seq = ++searchSeq.current;
+    if (q.length < 2) {
       setSearchResults([]);
+      setSearching(false);
       return;
     }
-
+    // Bundled foods show instantly; the network search fills in after a short pause.
+    setSearchResults(searchLocalFoods(q));
     setSearching(true);
-    try {
-      console.log('[NutritionDiary] Searching for food:', query);
-      const results = await searchFood(query.trim());
-      console.log('[NutritionDiary] Search results:', results?.length || 0, 'items');
-      console.log('[NutritionDiary] Results data:', results);
-      
-      // Ensure results is an array
-      const resultsArray = Array.isArray(results) ? results : [];
-      setSearchResults(resultsArray);
-      
-      if (resultsArray.length === 0) {
-        console.log('[NutritionDiary] No results found for:', query);
+    searchTimer.current = setTimeout(async () => {
+      try {
+        const results = await searchFood(q);
+        if (seq === searchSeq.current) setSearchResults(Array.isArray(results) ? results : []);
+      } catch (error) {
+        console.log('[NutritionDiary] food search failed:', error?.message);
+      } finally {
+        if (seq === searchSeq.current) setSearching(false);
       }
-    } catch (error) {
-      console.error('[NutritionDiary] Error searching food:', error);
-      console.error('[NutritionDiary] Error details:', error.response?.data || error.message);
-      Alert.alert('Error', `Failed to search for food: ${error.message || 'Unknown error'}`);
-      setSearchResults([]);
-    } finally {
-      setSearching(false);
-    }
+    }, 350);
   };
 
   // Select food and show amount input
   const handleSelectFood = (food) => {
     console.log('[NutritionDiary] Food selected:', food);
     setSelectedFood(food);
-    setFoodAmount('100'); // Default to 100g
+    // Start from what they had last time, else one serving, else 100 g.
+    const unit = servingUnit(food);
+    let grams = food?.lastAmount || food?.serving?.grams || 100;
+    if (unit) {
+      const q = halfSteps(grams, unit);
+      setQty(qtyText(q));
+      grams = Math.round(q * unit.grams);
+    }
+    setFoodAmount(String(grams));
+    setAmountMode(unit ? 'unit' : 'g');
     // Clear search to hide search modal, amount modal will show
     setSearchQuery('');
     setSearchResults([]);
@@ -412,7 +625,7 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
       // Since we already have food data from search (either from database or external API),
       // we can calculate directly without making another API call
       let nutrition;
-      
+
       // Check if we have complete nutrition data in the selected food
       if (selectedFood.calories !== undefined && selectedFood.calories !== null) {
         // Use food data directly (from database or external API) - no additional API call needed
@@ -461,11 +674,14 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
           sodium: (selectedFood.sodium || 0) * ratio,
         };
       }
-      
+
       const foodItem = {
         foodId: foodId || 'unknown',
         foodName: selectedFood.name || selectedFood.foodName || 'Unknown Food',
         amount: amount,
+        ...(amountMode === 'unit' && servingUnit(selectedFood)
+          ? { servingText: unitText(servingUnit(selectedFood), parseFloat(qty) || 1) }
+          : {}),
         calories: Math.round((nutrition?.calories || 0) * 100) / 100, // Round to 2 decimals
         protein: Math.round((nutrition?.protein || 0) * 100) / 100,
         carbs: Math.round((nutrition?.carbs || 0) * 100) / 100,
@@ -478,8 +694,9 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
       console.log('[NutritionDiary] Food item to add:', foodItem);
 
       const updatedEntry = await addFoodToMeal(selectedMeal, foodItem, selectedDate);
+      rememberFood(selectedFood, { amount, meal: selectedMeal }).catch(() => {});
       console.log('[NutritionDiary] Updated entry from addFoodToMeal:', updatedEntry);
-      
+
       // Process and update the diary entry immediately with the response
       if (updatedEntry) {
         const processedEntry = processDiaryEntry(updatedEntry);
@@ -501,10 +718,10 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
           await loadData(false); // Don't show loading state
         }, 500);
       }
-      
+
       // Show success message
       Alert.alert('Success', `${foodItem.foodName} added to ${MEAL_TYPES[selectedMeal]?.label}!`);
-      
+
       // Close modals and reset state
       setSelectedFood(null);
       setSelectedMeal(null);
@@ -548,7 +765,7 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
     // Handle different data types
     let mealArray = meal;
     if (!mealArray) return { calories: 0, protein: 0, carbs: 0, fat: 0 };
-    
+
     // If it's a string, try to parse it
     if (typeof mealArray === 'string') {
       try {
@@ -558,20 +775,20 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
         return { calories: 0, protein: 0, carbs: 0, fat: 0 };
       }
     }
-    
+
     // Ensure it's an array
     if (!Array.isArray(mealArray)) {
       console.warn('[NutritionDiary] Meal is not an array:', typeof mealArray, mealArray);
       return { calories: 0, protein: 0, carbs: 0, fat: 0 };
     }
-    
+
     const totals = mealArray.reduce(
       (total, item) => {
         const itemCalories = parseFloat(item.calories) || 0;
         const itemProtein = parseFloat(item.protein) || 0;
         const itemCarbs = parseFloat(item.carbs) || 0;
         const itemFat = parseFloat(item.fat) || 0;
-        
+
         return {
           calories: total.calories + itemCalories,
           protein: total.protein + itemProtein,
@@ -581,7 +798,7 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
       },
       { calories: 0, protein: 0, carbs: 0, fat: 0 }
     );
-    
+
     // Round to 2 decimal places
     return {
       calories: Math.round(totals.calories * 100) / 100,
@@ -595,11 +812,11 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
   const calculateDailyTotal = () => {
     // Always return a valid object, even if diaryEntry is null
     const defaultTotals = { calories: 0, protein: 0, carbs: 0, fat: 0 };
-    
+
     if (!diaryEntry) {
       return defaultTotals;
     }
-    
+
     // Always try to use backend-calculated totals first (most reliable)
     if (diaryEntry.totalCalories !== undefined && diaryEntry.totalCalories !== null) {
       const backendTotals = {
@@ -608,7 +825,7 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
         carbs: parseFloat(diaryEntry.totalCarbs) || 0,
         fat: parseFloat(diaryEntry.totalFat) || 0,
       };
-      
+
       console.log('[NutritionDiary] Using backend totals:', backendTotals);
       return backendTotals;
     }
@@ -626,7 +843,7 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
       carbs: Math.round((breakfast.carbs + brunch.carbs + dinner.carbs + snacks.carbs) * 100) / 100,
       fat: Math.round((breakfast.fat + brunch.fat + dinner.fat + snacks.fat) * 100) / 100,
     };
-    
+
     console.log('[NutritionDiary] Calculated totals from meals:', calculatedTotals);
     return calculatedTotals;
   };
@@ -640,12 +857,12 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
   // Safely calculate daily total - ensure diaryEntry is handled
   const dailyTotal = calculateDailyTotal();
   const goals = profile?.calorieGoals || {};
-  
+
   // Ensure we have valid values
   if (!dailyTotal || typeof dailyTotal !== 'object') {
     console.warn('[NutritionDiary] Invalid dailyTotal, using defaults');
   }
-  
+
   // Log for debugging
   console.log('[NutritionDiary] === Daily Progress Calculation ===');
   console.log('[NutritionDiary] Daily totals:', dailyTotal);
@@ -662,12 +879,12 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
     dinner: Array.isArray(diaryEntry.dinner) ? diaryEntry.dinner.length : 0,
     snacks: Array.isArray(diaryEntry.snacks) ? diaryEntry.snacks.length : 0,
   } : 'null');
-  
+
   const caloriesProgress = calculateProgress(dailyTotal.calories || 0, goals.dailyCalories);
   const proteinProgress = calculateProgress(dailyTotal.protein || 0, goals.protein);
   const carbsProgress = calculateProgress(dailyTotal.carbs || 0, goals.carbs);
   const fatProgress = calculateProgress(dailyTotal.fat || 0, goals.fat);
-  
+
   console.log('[NutritionDiary] Progress percentages:', {
     calories: caloriesProgress,
     protein: proteinProgress,
@@ -714,6 +931,8 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
                     <View style={styles.foodItemInfo}>
                       <Text style={styles.foodItemName}>{item.foodName}</Text>
                       <Text style={styles.foodItemCalories}>
+                        {item.servingText || (item.amount ? `${Math.round(item.amount)} g` : '')}
+                        {item.servingText || item.amount ? ' · ' : ''}
                         {Math.round(item.calories)} kcal · P {Math.round(item.protein || 0)}g
                       </Text>
                     </View>
@@ -740,10 +959,524 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
     );
   };
 
+  function renderFoodModals() {
+    return (
+      <>
+      {/* Food Search Modal */}
+      {selectedMeal && !selectedFood && (
+        <Modal
+          visible={showFoodModal}
+          animationType="slide"
+          transparent={true}
+          onRequestClose={() => {
+            setShowFoodModal(false);
+            setSearchQuery('');
+            setSearchResults([]);
+            setSelectedMeal(null);
+            setSelectedFood(null);
+          }}
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            enabled={Platform.OS === 'ios'}
+            style={[styles.modalContainer, { paddingBottom: kbPad.pad }]}
+            onLayout={kbPad.onLayout}
+          >
+            <TouchableOpacity
+              style={styles.modalBackdrop}
+              activeOpacity={1}
+              onPress={() => {
+                setShowFoodModal(false);
+                setSearchQuery('');
+                setSearchResults([]);
+                setSelectedMeal(null);
+                setSelectedFood(null);
+              }}
+            />
+            <ScrollView
+              style={styles.modalContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>
+                  Add to {MEAL_TYPES[selectedMeal]?.label}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    setShowFoodModal(false);
+                    setSearchQuery('');
+                    setSearchResults([]);
+                    setSelectedMeal(null);
+                    setSelectedFood(null);
+                  }}
+                >
+                  <Ionicons name="close" size={24} color={colors.label} />
+                </TouchableOpacity>
+              </View>
+
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search for food (e.g., green salad, chicken breast)"
+                placeholderTextColor={colors.label3}
+                value={searchQuery}
+                onChangeText={(text) => {
+                  setSearchQuery(text);
+                  handleSearchFood(text);
+                }}
+                autoFocus={true}
+              />
+
+              {searchQuery.trim().length < 2 ? (
+                <TouchableOpacity
+                  style={styles.scanBtn}
+                  onPress={() => {
+                    const params = { meal: selectedMeal, date: selectedDate };
+                    // Opened straight from Eat: swap this screen for the scanner (back returns to Eat).
+                    if (direct) {
+                      navigation.replace('FoodScan', params);
+                      return;
+                    }
+                    setShowFoodModal(false);
+                    setSelectedMeal(null);
+                    navigation.navigate('FoodScan', params);
+                  }}
+                  accessibilityRole="button"
+                >
+                  <Ionicons name="camera-outline" size={20} color={colors.onLime} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.scanTitle}>Scan food with camera</Text>
+                    <Text style={styles.scanSub}>Snap your plate — we find the foods and macros</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.onLime} />
+                </TouchableOpacity>
+              ) : null}
+
+              {searchQuery.trim().length < 2 && myFoods.length > 0 && (
+                <View>
+                  <Text style={styles.recentTitle}>My foods</Text>
+                  {myFoods.slice(0, 10).map((item) => (
+                    <TouchableOpacity
+                      key={`mine-${item.id}`}
+                      style={styles.searchResultItem}
+                      onPress={() => handleSelectFood(item)}
+                      onLongPress={() => removeMyFood(item)}
+                    >
+                      <View style={styles.searchResultLeft}>
+                        <Text style={styles.searchResultName}>{item.name}</Text>
+                        <Text style={styles.searchResultNutrition}>
+                          {item.serving?.label || '100 g'} ·{' '}
+                          {Math.round(((item.calories || 0) * (item.serving?.grams || 100)) / 100)} kcal · P{' '}
+                          {Math.round(((item.protein || 0) * (item.serving?.grams || 100)) / 100)} g
+                        </Text>
+                      </View>
+                      <Ionicons name="add-circle-outline" size={22} color={colors.label2} />
+                    </TouchableOpacity>
+                  ))}
+                  <Text style={styles.myFoodsHint}>Hold a food to delete it.</Text>
+                </View>
+              )}
+
+              {searchQuery.trim().length < 2 && recentFoods.length > 0 && (
+                <View>
+                  <Text style={styles.recentTitle}>Recent foods</Text>
+                  {[...recentFoods]
+                    // Foods usually eaten at this meal first.
+                    .sort((a, b) => (b.meals?.includes(selectedMeal) ? 1 : 0) - (a.meals?.includes(selectedMeal) ? 1 : 0))
+                    .slice(0, 15)
+                    .map((item) => (
+                      <TouchableOpacity
+                        key={`recent-${item.id || item.name}`}
+                        style={styles.searchResultItem}
+                        onPress={() => handleSelectFood(item)}
+                      >
+                        <View style={styles.searchResultLeft}>
+                          <Text style={styles.searchResultName}>{item.name || item.foodName}</Text>
+                          <Text style={styles.searchResultNutrition}>
+                            {servingUnit(item)
+                              ? unitText(servingUnit(item), halfSteps(item.lastAmount || 100, servingUnit(item)))
+                              : `${item.lastAmount || 100} g`}{' '}
+                            · {Math.round(((item.calories || 0) * (item.lastAmount || 100)) / 100)} kcal
+                          </Text>
+                        </View>
+                        <Ionicons name="add-circle-outline" size={22} color={colors.label2} />
+                      </TouchableOpacity>
+                    ))}
+                </View>
+              )}
+
+              {searching && searchResults.length === 0 && (
+                <View style={styles.searchingContainer}>
+                  <ActivityIndicator size="small" color={colors.accent} />
+                  <Text style={styles.searchingText}>Searching...</Text>
+                </View>
+              )}
+
+              {searchResults.length > 0 && (
+                <View>
+                  {searchResults.map((item, index) => (
+                    <TouchableOpacity
+                      key={item.id || item.foodId || index.toString()}
+                      style={styles.searchResultItem}
+                      onPress={() => handleSelectFood(item)}
+                    >
+                      <View style={styles.searchResultLeft}>
+                        <Text style={styles.searchResultName}>
+                          {item.name || item.foodName}
+                        </Text>
+                        <Text style={styles.searchResultNutrition}>
+                          {Math.round(item.calories || 0)} kcal · P {Math.round(item.protein || 0)} · C{' '}
+                          {Math.round(item.carbs || 0)} · F {Math.round(item.fat || 0)} per 100 g
+                          {SOURCE_LABEL[item.source] ? ` · ${SOURCE_LABEL[item.source]}` : ''}
+                        </Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={20} color={colors.label3} />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+
+              {searching && searchResults.length > 0 && (
+                <View style={styles.searchingContainer}>
+                  <ActivityIndicator size="small" color={colors.accent} />
+                  <Text style={styles.searchingText}>Looking for more…</Text>
+                </View>
+              )}
+
+              {!searching && searchQuery.length >= 2 && searchResults.length === 0 && (
+                <View style={styles.noResults}>
+                  <Ionicons name="search-outline" size={48} color={colors.label3} style={styles.noResultsIcon} />
+                  <Text style={styles.noResultsText}>No foods found</Text>
+                  <Text style={styles.noResultsSubtext}>
+                    Try searching with a different term (e.g., "chicken breast", "apple", "rice")
+                  </Text>
+                </View>
+              )}
+            </ScrollView>
+          </KeyboardAvoidingView>
+        </Modal>
+      )}
+
+      {/* Food Amount Modal */}
+      {selectedFood && selectedMeal && (
+        <Modal
+          visible={!!selectedFood}
+          animationType="slide"
+          transparent={true}
+          onRequestClose={() => {
+            setSelectedFood(null);
+            // Reset to search modal if meal is still selected
+            if (selectedMeal) {
+              setSearchQuery('');
+              setSearchResults([]);
+            } else {
+              setShowFoodModal(false);
+            }
+          }}
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            enabled={Platform.OS === 'ios'}
+            style={[styles.modalContainer, { paddingBottom: kbPad.pad }]}
+            onLayout={kbPad.onLayout}
+          >
+            <TouchableOpacity
+              style={styles.modalBackdrop}
+              activeOpacity={1}
+              onPress={() => {
+                setSelectedFood(null);
+                if (selectedMeal) {
+                  setSearchQuery('');
+                  setSearchResults([]);
+                } else {
+                  setShowFoodModal(false);
+                }
+              }}
+            />
+            <ScrollView
+              style={styles.modalContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>
+                  {selectedFood.name || selectedFood.foodName}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    setSelectedFood(null);
+                    // Reset to search modal if meal is still selected
+                    if (selectedMeal) {
+                      setSearchQuery('');
+                      setSearchResults([]);
+                    } else {
+                      setShowFoodModal(false);
+                    }
+                  }}
+                >
+                  <Ionicons name="close" size={24} color={colors.label} />
+                </TouchableOpacity>
+              </View>
+
+              {variants.length > 0 && !macroForm && (
+                <View style={styles.chipRow}>
+                  {variants.map((v) => {
+                    const on = v.id === selectedFood.id;
+                    const label =
+                      v.id === 'ff_chapati_roti' ? 'Normal roti' : v.id === 'ff_protein_roti' ? 'Protein roti' : v.name;
+                    return (
+                      <TouchableOpacity
+                        key={`variant-${v.id}`}
+                        onPress={() => switchVariant(v)}
+                        style={[styles.chip, on && styles.chipOn]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: on }}
+                      >
+                        <Text style={[styles.chipText, on && styles.chipTextOn]}>{label}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+
+              {macroForm ? (
+                <View style={styles.macroCard}>
+                  <Text style={styles.macroTitle}>Your own macros</Text>
+                  <Text style={styles.macroHint}>
+                    Copy them from your pack or recipe. It's saved under My foods, so next time it's one tap.
+                  </Text>
+                  <Text style={styles.amountLabel}>Name</Text>
+                  <TextInput
+                    style={styles.macroInput}
+                    value={macroForm.name}
+                    onChangeText={(t) => setMacroForm((p) => ({ ...p, name: t }))}
+                    placeholder="My protein roti"
+                    placeholderTextColor={colors.label3}
+                  />
+                  <View style={styles.macroRow}>
+                    <View style={styles.macroCell}>
+                      <Text style={styles.macroCellLabel}>One serving is</Text>
+                      <TextInput
+                        style={styles.macroInput}
+                        value={macroForm.servingLabel}
+                        onChangeText={(t) => setMacroForm((p) => ({ ...p, servingLabel: t }))}
+                        placeholder="1 roti"
+                        placeholderTextColor={colors.label3}
+                      />
+                    </View>
+                    <View style={styles.macroCell}>
+                      <Text style={styles.macroCellLabel}>Weighs (g)</Text>
+                      <TextInput
+                        style={styles.macroInput}
+                        value={macroForm.servingGrams}
+                        onChangeText={(t) => setMacroForm((p) => ({ ...p, servingGrams: t.replace(/[^0-9.]/g, '') }))}
+                        keyboardType="decimal-pad"
+                      />
+                    </View>
+                  </View>
+                  <Text style={styles.macroCellLabel}>In one serving</Text>
+                  <View style={styles.macroRow}>
+                    {[
+                      ['calories', 'kcal'],
+                      ['protein', 'Protein g'],
+                      ['carbs', 'Carbs g'],
+                      ['fat', 'Fat g'],
+                    ].map(([k, label]) => (
+                      <View key={k} style={styles.macroCell}>
+                        <Text style={styles.macroCellLabel}>{label}</Text>
+                        <TextInput
+                          style={styles.macroInput}
+                          value={macroForm[k]}
+                          onChangeText={(t) =>
+                            setMacroForm((p) => ({ ...p, [k]: t.replace(',', '.').replace(/[^0-9.]/g, '') }))
+                          }
+                          keyboardType="decimal-pad"
+                          selectTextOnFocus
+                        />
+                      </View>
+                    ))}
+                  </View>
+                  <View style={styles.macroActions}>
+                    <TouchableOpacity style={styles.macroCancel} onPress={() => setMacroForm(null)}>
+                      <Text style={styles.macroCancelText}>Cancel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[styles.addButton, styles.macroSave]} onPress={saveMacroForm}>
+                      <Text style={styles.addButtonText}>Save & use</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+              <>
+              {(() => {
+                const unit = servingUnit(selectedFood);
+                const setUnitQty = (text) => {
+                  const clean = text.replace(',', '.').replace(/[^0-9.]/g, '');
+                  setQty(clean);
+                  const q = parseFloat(clean);
+                  if (q > 0 && unit) setFoodAmount(String(Math.round(q * unit.grams)));
+                };
+                const step = (d) => setUnitQty(qtyText(Math.max(0.5, (parseFloat(qty) || 0) + d)));
+                const switchTo = (mode) => {
+                  if (mode === amountMode) return;
+                  if (mode === 'unit' && unit) {
+                    const q = halfSteps(parseFloat(foodAmount) || unit.grams, unit);
+                    setQty(qtyText(q));
+                    setFoodAmount(String(Math.round(q * unit.grams)));
+                  }
+                  setAmountMode(mode);
+                };
+                return (
+                  <>
+                    {unit ? (
+                      <View style={styles.modeRow}>
+                        {[
+                          ['unit', unit.many.charAt(0).toUpperCase() + unit.many.slice(1)],
+                          ['g', 'Grams'],
+                        ].map(([m, label]) => (
+                          <TouchableOpacity
+                            key={m}
+                            onPress={() => switchTo(m)}
+                            style={[styles.modeBtn, amountMode === m && styles.modeBtnOn]}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: amountMode === m }}
+                          >
+                            <Text style={[styles.modeText, amountMode === m && styles.modeTextOn]}>{label}</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    ) : null}
+
+                    {unit && amountMode === 'unit' ? (
+                      <>
+                        <Text style={styles.amountLabel}>How many {unit.many}?</Text>
+                        <View style={styles.stepper}>
+                          <TouchableOpacity style={styles.stepBtn} onPress={() => step(-0.5)} accessibilityLabel="Less">
+                            <Ionicons name="remove" size={22} color={colors.label} />
+                          </TouchableOpacity>
+                          <TextInput
+                            style={styles.stepInput}
+                            value={qty}
+                            onChangeText={setUnitQty}
+                            keyboardType="decimal-pad"
+                            selectTextOnFocus
+                            accessibilityLabel={`Number of ${unit.many}`}
+                          />
+                          <TouchableOpacity style={styles.stepBtn} onPress={() => step(0.5)} accessibilityLabel="More">
+                            <Ionicons name="add" size={22} color={colors.label} />
+                          </TouchableOpacity>
+                        </View>
+                        <View style={styles.chipRow}>
+                          {[1, 2, 3, 4].map((n) => (
+                            <TouchableOpacity
+                              key={n}
+                              onPress={() => setUnitQty(String(n))}
+                              style={[styles.chip, parseFloat(qty) === n && styles.chipOn]}
+                            >
+                              <Text style={[styles.chipText, parseFloat(qty) === n && styles.chipTextOn]}>
+                                {unitText(unit, n)}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                        <Text style={styles.unitHint}>
+                          1 {unit.one} ≈ {Math.round(unit.grams)} g · total {foodAmount} g
+                        </Text>
+                      </>
+                    ) : (
+                      <>
+                        <Text style={styles.amountLabel}>Amount (grams)</Text>
+                        <TextInput
+                          style={styles.amountInput}
+                          placeholder="100"
+                          placeholderTextColor={colors.label3}
+                          value={foodAmount}
+                          onChangeText={setFoodAmount}
+                          keyboardType="numeric"
+                          selectTextOnFocus
+                        />
+                        <View style={styles.chipRow}>
+                          {amountChips(selectedFood).map((c) => (
+                            <TouchableOpacity
+                              key={c.label}
+                              onPress={() => setFoodAmount(String(c.grams))}
+                              style={[styles.chip, String(c.grams) === String(foodAmount) && styles.chipOn]}
+                            >
+                              <Text style={[styles.chipText, String(c.grams) === String(foodAmount) && styles.chipTextOn]}>{c.label}</Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      </>
+                    )}
+                  </>
+                );
+              })()}
+
+              {/* Show nutrition preview */}
+              {selectedFood && foodAmount && !isNaN(parseFloat(foodAmount)) && parseFloat(foodAmount) > 0 && (
+                <View style={styles.nutritionPreview}>
+                  <Text style={styles.nutritionPreviewTitle}>
+                    Nutrition for{' '}
+                    {amountMode === 'unit' && servingUnit(selectedFood)
+                      ? `${unitText(servingUnit(selectedFood), parseFloat(qty) || 0)} (${foodAmount} g)`
+                      : `${foodAmount} g`}
+                    :
+                  </Text>
+                  <View style={styles.nutritionPreviewRow}>
+                    <Text style={styles.nutritionPreviewLabel}>Calories:</Text>
+                    <Text style={styles.nutritionPreviewValue}>
+                      {Math.round((selectedFood.calories || 0) * parseFloat(foodAmount) / 100)} kcal
+                    </Text>
+                  </View>
+                  <View style={styles.nutritionPreviewRow}>
+                    <Text style={styles.nutritionPreviewLabel}>Protein:</Text>
+                    <Text style={styles.nutritionPreviewValue}>
+                      {Math.round((selectedFood.protein || 0) * parseFloat(foodAmount) / 100)}g
+                    </Text>
+                  </View>
+                  <View style={styles.nutritionPreviewRow}>
+                    <Text style={styles.nutritionPreviewLabel}>Carbs:</Text>
+                    <Text style={styles.nutritionPreviewValue}>
+                      {Math.round((selectedFood.carbs || 0) * parseFloat(foodAmount) / 100)}g
+                    </Text>
+                  </View>
+                  <View style={styles.nutritionPreviewRow}>
+                    <Text style={styles.nutritionPreviewLabel}>Fat:</Text>
+                    <Text style={styles.nutritionPreviewValue}>
+                      {Math.round((selectedFood.fat || 0) * parseFloat(foodAmount) / 100)}g
+                    </Text>
+                  </View>
+                </View>
+              )}
+
+              <TouchableOpacity style={styles.editMacros} onPress={openMacroEditor}>
+                <Ionicons name="create-outline" size={16} color={colors.accent} />
+                <Text style={styles.editMacrosText}>
+                  {selectedFood.source === 'mine'
+                    ? 'Edit my macros'
+                    : isRoti(selectedFood)
+                      ? "Set my roti's macros"
+                      : 'Use my own macros'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.addButton} onPress={handleAddFood}>
+                <Ionicons name="add-circle" size={20} color={colors.onAccent} />
+                <Text style={styles.addButtonText}>Add to {MEAL_TYPES[selectedMeal]?.label}</Text>
+              </TouchableOpacity>
+              </>
+              )}
+            </ScrollView>
+          </KeyboardAvoidingView>
+        </Modal>
+      )}
+      </>
+    );
+  }
+
   // Calculate circular progress for calories
   const caloriesProgressAngle = Math.min(360, (caloriesProgress / 100) * 360);
 
-  if (loading) {
+  if (loading && !direct) {
     return (
       <ScreenContainer>
         <View style={styles.loadingContainer}>
@@ -752,6 +1485,11 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
         </View>
       </ScreenContainer>
     );
+  }
+
+  const foodModals = renderFoodModals();
+  if (direct) {
+    return <ScreenContainer noPadding={true}>{foodModals}</ScreenContainer>;
   }
 
   return (
@@ -854,227 +1592,47 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
         {Object.keys(MEAL_TYPES).map((mealType) => renderMealSection(mealType))}
       </ScrollView>
 
-      {/* Food Search Modal */}
-      {selectedMeal && !selectedFood && (
-        <Modal
-          visible={showFoodModal}
-          animationType="slide"
-          transparent={true}
-          onRequestClose={() => {
-            setShowFoodModal(false);
-            setSearchQuery('');
-            setSearchResults([]);
-            setSelectedMeal(null);
-            setSelectedFood(null);
-          }}
-        >
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={styles.modalContainer}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
-          >
-            <TouchableOpacity
-              style={styles.modalBackdrop}
-              activeOpacity={1}
-              onPress={() => {
-                setShowFoodModal(false);
-                setSearchQuery('');
-                setSearchResults([]);
-                setSelectedMeal(null);
-                setSelectedFood(null);
-              }}
-            />
-            <ScrollView 
-              style={styles.modalContent}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>
-                  Add to {MEAL_TYPES[selectedMeal]?.label}
-                </Text>
-                <TouchableOpacity
-                  onPress={() => {
-                    setShowFoodModal(false);
-                    setSearchQuery('');
-                    setSearchResults([]);
-                    setSelectedMeal(null);
-                    setSelectedFood(null);
-                  }}
-                >
-                  <Ionicons name="close" size={24} color={colors.label} />
-                </TouchableOpacity>
-              </View>
-
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Search for food (e.g., green salad, chicken breast)"
-                placeholderTextColor={colors.label3}
-                value={searchQuery}
-                onChangeText={(text) => {
-                  setSearchQuery(text);
-                  handleSearchFood(text);
-                }}
-                autoFocus={true}
-              />
-
-              {searching && (
-                <View style={styles.searchingContainer}>
-                  <ActivityIndicator size="small" color={colors.accent} />
-                  <Text style={styles.searchingText}>Searching...</Text>
-                </View>
-              )}
-
-              {!searching && searchResults.length > 0 && (
-                <View>
-                  {searchResults.map((item, index) => (
-                    <TouchableOpacity
-                      key={item.id || item.foodId || index.toString()}
-                      style={styles.searchResultItem}
-                      onPress={() => handleSelectFood(item)}
-                    >
-                      <View style={styles.searchResultLeft}>
-                        <Text style={styles.searchResultName}>
-                          {item.name || item.foodName}
-                        </Text>
-                        <Text style={styles.searchResultNutrition}>
-                          {Math.round(item.calories || 0)} kcal per 100g
-                        </Text>
-                      </View>
-                      <Ionicons name="chevron-forward" size={20} color={colors.label3} />
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              )}
-
-              {!searching && searchQuery.length >= 2 && searchResults.length === 0 && (
-                <View style={styles.noResults}>
-                  <Ionicons name="search-outline" size={48} color={colors.label3} style={styles.noResultsIcon} />
-                  <Text style={styles.noResultsText}>No foods found</Text>
-                  <Text style={styles.noResultsSubtext}>
-                    Try searching with a different term (e.g., "chicken breast", "apple", "rice")
-                  </Text>
-                </View>
-              )}
-            </ScrollView>
-          </KeyboardAvoidingView>
-        </Modal>
-      )}
-
-      {/* Food Amount Modal */}
-      {selectedFood && selectedMeal && (
-        <Modal
-          visible={!!selectedFood}
-          animationType="slide"
-          transparent={true}
-          onRequestClose={() => {
-            setSelectedFood(null);
-            // Reset to search modal if meal is still selected
-            if (selectedMeal) {
-              setSearchQuery('');
-              setSearchResults([]);
-            } else {
-              setShowFoodModal(false);
-            }
-          }}
-        >
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={styles.modalContainer}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
-          >
-            <TouchableOpacity
-              style={styles.modalBackdrop}
-              activeOpacity={1}
-              onPress={() => {
-                setSelectedFood(null);
-                if (selectedMeal) {
-                  setSearchQuery('');
-                  setSearchResults([]);
-                } else {
-                  setShowFoodModal(false);
-                }
-              }}
-            />
-            <ScrollView 
-              style={styles.modalContent}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>
-                  {selectedFood.name || selectedFood.foodName}
-                </Text>
-                <TouchableOpacity
-                  onPress={() => {
-                    setSelectedFood(null);
-                    // Reset to search modal if meal is still selected
-                    if (selectedMeal) {
-                      setSearchQuery('');
-                      setSearchResults([]);
-                    } else {
-                      setShowFoodModal(false);
-                    }
-                  }}
-                >
-                  <Ionicons name="close" size={24} color={colors.label} />
-                </TouchableOpacity>
-              </View>
-
-              <Text style={styles.amountLabel}>Amount (grams)</Text>
-              <TextInput
-                style={styles.amountInput}
-                placeholder="100"
-                placeholderTextColor={colors.label3}
-                value={foodAmount}
-                onChangeText={setFoodAmount}
-                keyboardType="numeric"
-              />
-
-              {/* Show nutrition preview */}
-              {selectedFood && foodAmount && !isNaN(parseFloat(foodAmount)) && parseFloat(foodAmount) > 0 && (
-                <View style={styles.nutritionPreview}>
-                  <Text style={styles.nutritionPreviewTitle}>Nutrition for {foodAmount}g:</Text>
-                  <View style={styles.nutritionPreviewRow}>
-                    <Text style={styles.nutritionPreviewLabel}>Calories:</Text>
-                    <Text style={styles.nutritionPreviewValue}>
-                      {Math.round((selectedFood.calories || 0) * parseFloat(foodAmount) / 100)} kcal
-                    </Text>
-                  </View>
-                  <View style={styles.nutritionPreviewRow}>
-                    <Text style={styles.nutritionPreviewLabel}>Protein:</Text>
-                    <Text style={styles.nutritionPreviewValue}>
-                      {Math.round((selectedFood.protein || 0) * parseFloat(foodAmount) / 100)}g
-                    </Text>
-                  </View>
-                  <View style={styles.nutritionPreviewRow}>
-                    <Text style={styles.nutritionPreviewLabel}>Carbs:</Text>
-                    <Text style={styles.nutritionPreviewValue}>
-                      {Math.round((selectedFood.carbs || 0) * parseFloat(foodAmount) / 100)}g
-                    </Text>
-                  </View>
-                  <View style={styles.nutritionPreviewRow}>
-                    <Text style={styles.nutritionPreviewLabel}>Fat:</Text>
-                    <Text style={styles.nutritionPreviewValue}>
-                      {Math.round((selectedFood.fat || 0) * parseFloat(foodAmount) / 100)}g
-                    </Text>
-                  </View>
-                </View>
-              )}
-
-              <TouchableOpacity style={styles.addButton} onPress={handleAddFood}>
-                <Ionicons name="add-circle" size={20} color={colors.onAccent} />
-                <Text style={styles.addButtonText}>Add to {MEAL_TYPES[selectedMeal]?.label}</Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </KeyboardAvoidingView>
-        </Modal>
-      )}
+      {foodModals}
     </ScreenContainer>
   );
 };
 
 const styles = StyleSheet.create({
+  scanBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    marginBottom: 12,
+    borderRadius: 16,
+    backgroundColor: colors.lime,
+  },
+  scanTitle: { fontSize: 15, fontWeight: '700', color: colors.onLime, fontFamily: FONT_FAMILY },
+  scanSub: { fontSize: 12, color: colors.onLime, marginTop: 1, fontFamily: FONT_FAMILY },
+  myFoodsHint: { fontSize: 12, color: colors.label3, marginTop: 4, marginBottom: 8, fontFamily: FONT_FAMILY },
+  editMacros: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 6, paddingVertical: 10, marginTop: 4 },
+  editMacrosText: { color: colors.accent, fontSize: 14, fontWeight: '600', textDecorationLine: 'underline', fontFamily: FONT_FAMILY },
+  macroCard: { marginTop: 4 },
+  macroTitle: { fontSize: 16, fontWeight: '700', color: colors.label, fontFamily: FONT_FAMILY },
+  macroHint: { fontSize: 13, color: colors.label2, marginTop: 4, marginBottom: 8, lineHeight: 18, fontFamily: FONT_FAMILY },
+  macroRow: { flexDirection: 'row', gap: 8 },
+  macroCell: { flex: 1 },
+  macroCellLabel: { fontSize: 12, color: colors.label2, marginBottom: 4, marginTop: 10, fontFamily: FONT_FAMILY },
+  macroInput: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: Platform.OS === 'ios' ? 10 : 6,
+    fontSize: 15,
+    color: colors.label,
+    backgroundColor: colors.surface,
+    fontFamily: FONT_FAMILY,
+  },
+  macroActions: { flexDirection: 'row', gap: 10, marginTop: 16, alignItems: 'center' },
+  macroCancel: { paddingVertical: 14, paddingHorizontal: 18 },
+  macroCancelText: { color: colors.label2, fontSize: 15, fontWeight: '600', fontFamily: FONT_FAMILY },
+  macroSave: { flex: 1, marginTop: 0 },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
@@ -1555,6 +2113,59 @@ const styles = StyleSheet.create({
   searchResultsList: {
     maxHeight: 400,
   },
+  recentTitle: {
+    fontFamily: FONT_FAMILY,
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.label2,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginTop: 4,
+    marginBottom: 4,
+  },
+  modeRow: { flexDirection: 'row', backgroundColor: colors.surface2, borderRadius: 12, padding: 3, marginBottom: 14 },
+  modeBtn: { flex: 1, paddingVertical: 9, borderRadius: 10, alignItems: 'center' },
+  modeBtnOn: {
+    backgroundColor: colors.surface,
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
+  modeText: { fontFamily: FONT_FAMILY, fontSize: 14, fontWeight: '600', color: colors.label2 },
+  modeTextOn: { color: colors.label },
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  stepBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: colors.surface2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepInput: {
+    flex: 1,
+    height: 52,
+    borderRadius: radii.md,
+    backgroundColor: colors.surface2,
+    textAlign: 'center',
+    fontFamily: FONT_FAMILY,
+    fontSize: 22,
+    fontWeight: '600',
+    color: colors.label,
+  },
+  unitHint: { fontFamily: FONT_FAMILY, fontSize: 13, color: colors.label2, marginTop: 6, marginBottom: 16 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10, marginBottom: 4 },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: colors.surface2,
+  },
+  chipOn: { backgroundColor: colors.ink },
+  chipText: { fontFamily: FONT_FAMILY, fontSize: 13, fontWeight: '600', color: colors.label },
+  chipTextOn: { color: colors.onInk || '#fff' },
   searchResultItem: {
     flexDirection: 'row',
     alignItems: 'center',
