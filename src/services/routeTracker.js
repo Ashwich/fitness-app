@@ -258,6 +258,39 @@ export async function currentRoute() {
   return load();
 }
 
+/**
+ * Follow where the person is while a screen is open (before a walk / run starts): the last
+ * known spot straight away, then live fixes. cb([lat, lng, accuracyM]) — null if location
+ * isn't allowed. Returns a function that stops it.
+ */
+export function watchHere(cb) {
+  let stopped = false;
+  let sub = null;
+  (async () => {
+    if (!Location || !(await askLocation())) {
+      if (!stopped) cb(null);
+      return;
+    }
+    const send = (l) => {
+      if (!stopped && l?.coords) cb([l.coords.latitude, l.coords.longitude, l.coords.accuracy || null]);
+    };
+    Location.getLastKnownPositionAsync().then(send).catch(() => {});
+    try {
+      sub = await Location.watchPositionAsync(
+        { accuracy: Location.Accuracy.High, distanceInterval: 3, timeInterval: 2000 },
+        send,
+      );
+      if (stopped) sub.remove();
+    } catch {
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).then(send).catch(() => {});
+    }
+  })();
+  return () => {
+    stopped = true;
+    sub?.remove?.();
+  };
+}
+
 /** Where the person is now (for centring the map before any route exists). */
 export async function hereNow() {
   if (!Location || !(await askLocation())) return null;

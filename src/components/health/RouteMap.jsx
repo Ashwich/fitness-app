@@ -30,6 +30,9 @@ html,body,#m{margin:0;padding:0;height:100%;width:100%;background:#EEF0EA}
 .dot{width:16px;height:16px;border-radius:8px;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .now{background:${ROUTE_GREEN}}
 .start{background:#111;width:12px;height:12px}
+.me{position:relative;width:18px;height:18px;border-radius:9px;background:#2563EB;border:3px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.4)}
+.me:after{content:'';position:absolute;left:-12px;top:-12px;width:36px;height:36px;border-radius:18px;background:rgba(37,99,235,.25);animation:p 2s ease-out infinite}
+@keyframes p{0%{transform:scale(.5);opacity:1}100%{transform:scale(1.6);opacity:0}}
 </style></head><body><div id="m"></div>
 <script>
 var follow = ${live ? 'true' : 'false'};
@@ -78,10 +81,18 @@ function setRoute(segs) {
     map.jumpTo({ center: [last[1], last[0]], zoom: 16 });
   }
 }
+var meMarker = null, meCentred = false;
+function setMe(lat, lng) {
+  if (!ready) { map.once('load', function () { setMe(lat, lng); }); return; }
+  if (!meMarker) { var d = document.createElement('div'); d.className = 'me'; meMarker = new maplibregl.Marker({ element: d }).addTo(map); }
+  meMarker.setLngLat([lng, lat]);
+  if (!meCentred) { meCentred = true; map.jumpTo({ center: [lng, lat], zoom: 16 }); }
+  else if (follow) map.easeTo({ center: [lng, lat], duration: 600 });
+}
 function recenter() { follow = true; if (nowMarker) map.easeTo({ center: nowMarker.getLngLat(), zoom: 16 }); }
 </script></body></html>`;
 
-export default function RouteMap({ route, center, live = false, height = 260, style }) {
+export default function RouteMap({ route, center, me, live = false, height = 260, style }) {
   const ref = useRef(null);
   const [loaded, setLoaded] = useState(false);
   const first = (route || []).flat()[0];
@@ -98,6 +109,14 @@ export default function RouteMap({ route, center, live = false, height = 260, st
     ref.current.injectJavaScript(`setRoute(${JSON.stringify(segs)}); true;`);
   }, [route, loaded]);
 
+  // "You are here" dot (before a walk / run starts).
+  const meKey = me ? `${me[0].toFixed(6)},${me[1].toFixed(6)}` : '';
+  useEffect(() => {
+    if (!loaded || !ref.current || !me) return;
+    ref.current.injectJavaScript(`setMe(${me[0]}, ${me[1]}); true;`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meKey, loaded]);
+
   if (!WebView) {
     return <View style={[styles.box, { height }, style]} />;
   }
@@ -107,6 +126,7 @@ export default function RouteMap({ route, center, live = false, height = 260, st
         ref={ref}
         source={source}
         originWhitelist={['*']}
+        onLoadStart={() => setLoaded(false)}
         onLoadEnd={() => setLoaded(true)}
         javaScriptEnabled
         scrollEnabled={false}

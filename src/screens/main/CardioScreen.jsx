@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Button, Card, Heading, Icon, ListCard, ListRow, Screen, StatTile, TopBar, Txt } from '../../components/ui';
 import { cardioTotals, getCardioHistory, onCardioHistoryChange } from '../../services/cardioHistory';
 import { colors } from '../../theme/opengym';
@@ -15,7 +15,7 @@ import {
   resumeCardio,
   startCardio,
 } from '../../services/cardioLiveService';
-import { currentRoute, hereNow, onRouteChange } from '../../services/routeTracker';
+import { askLocation, currentRoute, hereNow, onRouteChange, watchHere } from '../../services/routeTracker';
 import RouteMap from '../../components/health/RouteMap';
 import ShareRouteSheet from '../../components/health/ShareRouteSheet';
 
@@ -32,6 +32,8 @@ export default function CardioScreen({ navigation, route }) {
   const [here, setHere] = useState(null);
   const [sharing, setSharing] = useState(false);
   const [past, setPast] = useState([]);
+  const [me, setMe] = useState(undefined); // undefined = looking, null = not allowed
+  const [watchTry, setWatchTry] = useState(0);
 
   useEffect(() => {
     const off = onCardioChange(setLive);
@@ -48,6 +50,14 @@ export default function CardioScreen({ navigation, route }) {
       offPast();
     };
   }, []);
+
+  // Live "you are here" dot while choosing walk / run (stops once a session starts).
+  const idle = !live.active && !summary;
+  useEffect(() => {
+    if (!idle) return undefined;
+    setMe(undefined);
+    return watchHere(setMe);
+  }, [idle, watchTry]);
 
   const start = async () => {
     setBusy(true);
@@ -137,7 +147,29 @@ export default function CardioScreen({ navigation, route }) {
       ) : (
         <>
           <Heading title="Walk or run" subtitle="Your route on the map, with time, steps and calories." />
-          {here ? <RouteMap route={[]} center={here} live height={200} /> : null}
+          <View>
+            <RouteMap route={[]} center={here || me} me={me} live height={220} />
+            {!me ? (
+              <View style={styles.mapNote} pointerEvents="box-none">
+                {me === null ? (
+                  <Pressable
+                    style={styles.mapNoteBox}
+                    onPress={async () => {
+                      if (await askLocation()) setWatchTry((n) => n + 1);
+                      else Linking.openSettings();
+                    }}
+                    accessibilityRole="button"
+                  >
+                    <Txt style={styles.mapNoteText}>Allow location to see where you are</Txt>
+                  </Pressable>
+                ) : (
+                  <View style={styles.mapNoteBox}>
+                    <Txt style={styles.mapNoteText}>Finding your location…</Txt>
+                  </View>
+                )}
+              </View>
+            ) : null}
+          </View>
           <View style={styles.row}>
             {Object.entries(CARDIO_KINDS).map(([key, k]) => {
               const on = key === kind;
@@ -222,6 +254,9 @@ const styles = StyleSheet.create({
   choiceOn: { backgroundColor: colors.ink },
   choiceText: { fontSize: 17, fontWeight: '600' },
   summary: { paddingVertical: 4 },
+  mapNote: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 14 },
+  mapNoteBox: { backgroundColor: colors.surface, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16 },
+  mapNoteText: { fontSize: 13, fontWeight: '600' },
   sumRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 14 },
   sumSep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.sep },
   sumLabel: { fontSize: 15, color: colors.label2 },
