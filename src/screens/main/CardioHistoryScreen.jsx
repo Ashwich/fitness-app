@@ -6,7 +6,7 @@ import { colors } from '../../theme/opengym';
 import RouteMap, { ROUTE_GREEN } from '../../components/health/RouteMap';
 import ShareRouteSheet, { routePath } from '../../components/health/ShareRouteSheet';
 import { clock } from '../../services/cardioLiveService';
-import { cardioTotals, deleteCardio, getCardio, getCardioHistory, onCardioHistoryChange } from '../../services/cardioHistory';
+import { cardioTotals, deleteCardio, getCardio, getCardioHistory, onCardioHistoryChange, syncCardio } from '../../services/cardioHistory';
 
 const THUMB = 56;
 const pace = (sec) => (sec ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} /km` : null);
@@ -45,6 +45,13 @@ function RouteThumb({ route, kind }) {
 export default function CardioHistoryScreen({ navigation }) {
   const [list, setList] = useState(null);
   const [range, setRange] = useState('month');
+  const [refreshing, setRefreshing] = useState(false);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await syncCardio({ force: true }).catch(() => {});
+    setRefreshing(false);
+  };
 
   useEffect(() => {
     getCardioHistory().then(setList);
@@ -59,7 +66,11 @@ export default function CardioHistoryScreen({ navigation }) {
   const t = cardioTotals(inRange);
 
   return (
-    <Screen header={<TopBar onBack={() => navigation.goBack()} title="Walks & runs" />}>
+    <Screen
+      header={<TopBar onBack={() => navigation.goBack()} title="Walks & runs" />}
+      refreshing={refreshing}
+      onRefresh={refresh}
+    >
       {list === null ? (
         <ActivityIndicator color={colors.label2} />
       ) : !list.length ? (
@@ -125,7 +136,7 @@ export function CardioDetailScreen({ navigation, route }) {
 
   const remove = useCallback(
     () =>
-      Alert.alert('Delete this activity?', 'It is removed from your history on this phone.', [
+      Alert.alert('Delete this activity?', 'It is removed from your history on all your devices.', [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Delete',

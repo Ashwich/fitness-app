@@ -10,6 +10,7 @@ import { useAuth } from '../context/AuthContext';
 import { GymLinkedModal } from '../components/GymLinkedModal';
 import { remindersChanged, syncReminders } from '../services/notificationService';
 import { syncHealthHistory } from '../services/healthHistory';
+import { syncCardio } from '../services/cardioHistory';
 import { setupWorkoutNotifications } from '../services/workoutLiveService';
 import { restoreCardio, setCardioOpener } from '../services/cardioLiveService';
 import CardioScreen from '../screens/main/CardioScreen';
@@ -135,10 +136,12 @@ const AuthenticatedNavigator = () => {
     if (!inApp) return undefined;
     // Save wearable history to the account (throttled inside to every few hours).
     syncHealthHistory().catch(() => {});
+    syncCardio().catch(() => {});
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') {
         remindersChanged();
         syncHealthHistory().catch(() => {});
+        syncCardio().catch(() => {});
       }
     });
     return () => sub.remove();
