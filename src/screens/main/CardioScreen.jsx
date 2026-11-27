@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
-import { Button, Card, Heading, Icon, Screen, StatTile, TopBar, Txt } from '../../components/ui';
+import { Button, Card, Heading, Icon, ListCard, ListRow, Screen, StatTile, TopBar, Txt } from '../../components/ui';
+import { cardioTotals, getCardioHistory, onCardioHistoryChange } from '../../services/cardioHistory';
 import { colors } from '../../theme/opengym';
 import { fetchProfile } from '../../api/services/profileService';
 import {
@@ -30,6 +31,7 @@ export default function CardioScreen({ navigation, route }) {
   const [path, setPath] = useState([]);
   const [here, setHere] = useState(null);
   const [sharing, setSharing] = useState(false);
+  const [past, setPast] = useState([]);
 
   useEffect(() => {
     const off = onCardioChange(setLive);
@@ -38,9 +40,12 @@ export default function CardioScreen({ navigation, route }) {
     currentRoute().then((segs) => setPath(segs || []));
     // Show their streets before they start (asks for location the first time).
     hereNow().then(setHere);
+    getCardioHistory().then(setPast);
+    const offPast = onCardioHistoryChange((l) => setPast([...l]));
     return () => {
       off();
       offRoute();
+      offPast();
     };
   }, []);
 
@@ -124,9 +129,10 @@ export default function CardioScreen({ navigation, route }) {
             ) : null}
             <SummaryRow label="Calories" value={`${summary.kcal} kcal`} last />
           </Card>
-          <Button title="Share to Instagram" variant="secondary" icon="camera" onPress={() => setSharing(true)} />
+          <Button title="Share or save image" variant="secondary" icon="camera" onPress={() => setSharing(true)} />
           <Button title="Done" onPress={() => navigation.goBack()} />
           <Button title="Start another" variant="ghost" onPress={() => setSummary(null)} />
+          <Button title="All my walks & runs" variant="ghost" onPress={() => navigation.navigate('CardioHistory')} />
         </>
       ) : (
         <>
@@ -150,10 +156,32 @@ export default function CardioScreen({ navigation, route }) {
             })}
           </View>
           <Button title={`Start ${CARDIO_KINDS[kind].label.toLowerCase()}`} loading={busy} onPress={start} />
+          <PastCard past={past} onOpen={() => navigation.navigate('CardioHistory')} />
         </>
       )}
       <ShareRouteSheet visible={sharing} onClose={() => setSharing(false)} activity={summary} />
     </Screen>
+  );
+}
+
+/** Last activity and the week's totals; opens the full history. */
+function PastCard({ past, onOpen }) {
+  const last = past[0];
+  const week = cardioTotals(past.filter((a) => a.startedAt >= Date.now() - 7 * 86400000));
+  return (
+    <ListCard>
+      <ListRow
+        title="My walks & runs"
+        subtitle={
+          last
+            ? `This week ${week.km.toFixed(1)} km · ${Math.round(week.kcal)} kcal · last ${last.label.toLowerCase()} ${last.km.toFixed(2)} km`
+            : 'Each finished walk or run is saved here with its route'
+        }
+        chevron
+        last
+        onPress={onOpen}
+      />
+    </ListCard>
   );
 }
 

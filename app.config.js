@@ -90,6 +90,15 @@ export default {
       ],
       'expo-secure-store',
       [
+        // Save a walk / run image to the gallery.
+        'expo-media-library',
+        {
+          savePhotosPermission: 'Fitsera saves your walk and run images to your photos when you tap Save.',
+          photosPermission: 'Fitsera saves your walk and run images to your photos when you tap Save.',
+          isAccessMediaLocationEnabled: false,
+        },
+      ],
+      [
         // Walk / run route on the map. Android records through a foreground service with a
         // notification, so only "while using the app" location is needed (no background
         // location permission); iPhone uses the location background mode.

@@ -9,7 +9,7 @@ import {
   SafeAreaView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import ExerciseMedia, { MediaAttribution } from './ExerciseMedia';
+import ExerciseMedia from './ExerciseMedia';
 import { colors, FONT_FAMILY } from '../../theme/opengym';
 
 const PURPLE = colors.accent;
@@ -34,7 +34,6 @@ export default function ExerciseDetailModal({ visible, exercise, onClose }) {
 
         <ScrollView contentContainerStyle={styles.body}>
           <ExerciseMedia exercise={exercise} />
-          <MediaAttribution />
 
           <View style={styles.metaRow}>
             {exercise.bodyPart ? (

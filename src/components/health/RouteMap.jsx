@@ -26,7 +26,7 @@ const html = (center, live) => `<!doctype html>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
 html,body,#m{margin:0;padding:0;height:100%;width:100%;background:#EEF0EA}
-.maplibregl-ctrl-attrib{font:10px -apple-system,Roboto,sans-serif}
+.maplibregl-ctrl-attrib,.maplibregl-ctrl-logo{display:none!important}
 .dot{width:16px;height:16px;border-radius:8px;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .now{background:${ROUTE_GREEN}}
 .start{background:#111;width:12px;height:12px}
@@ -38,7 +38,7 @@ var map = new maplibregl.Map({
   style: 'https://tiles.openfreemap.org/styles/liberty',
   center: [${center[1]}, ${center[0]}],
   zoom: ${center[0] ? 15.5 : 2},
-  attributionControl: { compact: true },
+  attributionControl: false,
   pitchWithRotate: false,
   dragRotate: false
 });

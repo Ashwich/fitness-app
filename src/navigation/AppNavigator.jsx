@@ -14,6 +14,7 @@ import { setupWorkoutNotifications } from '../services/workoutLiveService';
 import { restoreCardio, setCardioOpener } from '../services/cardioLiveService';
 import CardioScreen from '../screens/main/CardioScreen';
 import FastingScreen from '../screens/main/FastingScreen';
+import CardioHistoryScreen, { CardioDetailScreen } from '../screens/main/CardioHistoryScreen';
 import WorkoutBuilderScreen from '../screens/main/WorkoutBuilderScreen';
 import PremiumScreen from '../screens/main/PremiumScreen';
 import FoodScanScreen from '../screens/main/FoodScanScreen';
@@ -171,6 +172,8 @@ const AuthenticatedNavigator = () => {
       <RootStack.Screen name="MainTabs" component={MainTabs} />
       <RootStack.Screen name="Activity" component={ActivityScreen} />
       <RootStack.Screen name="Cardio" component={CardioScreen} />
+      <RootStack.Screen name="CardioHistory" component={CardioHistoryScreen} />
+      <RootStack.Screen name="CardioDetail" component={CardioDetailScreen} />
       <RootStack.Screen name="Fasting" component={FastingScreen} />
       <RootStack.Screen name="WorkoutBuilder" component={WorkoutBuilderScreen} />
       <RootStack.Screen name="Premium" component={PremiumScreen} options={{ presentation: 'modal' }} />

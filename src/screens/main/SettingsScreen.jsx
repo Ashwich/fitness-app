@@ -268,6 +268,7 @@ export default function SettingsScreen({ navigation }) {
         <Icon name="lock" size={16} color={colors.label2} />
         <Txt style={styles.secureText}>Your data is encrypted</Txt>
       </View>
+      <Txt style={styles.credits}>Maps © OpenStreetMap contributors · OpenFreeMap. Exercise images © Gym visual.</Txt>
     </Screen>
   );
 }
@@ -275,4 +276,5 @@ export default function SettingsScreen({ navigation }) {
 const styles = StyleSheet.create({
   secure: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   secureText: { fontSize: 13, color: colors.label2 },
+  credits: { fontSize: 11, color: colors.label3, textAlign: 'center', marginHorizontal: 24 },
 });

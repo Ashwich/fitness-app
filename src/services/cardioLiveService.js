@@ -17,6 +17,7 @@ import { Pedometer } from 'expo-sensors';
 import LiveActivity from '../../modules/workout-live-activity';
 import { toLocalISODate } from '../utils/date';
 import { saveWorkoutLog } from './workoutLogService';
+import { addCardio } from './cardioHistory';
 import { markDayActive } from './activityCalendarService';
 import {
   compactRoute,
@@ -391,6 +392,8 @@ export async function finishCardio() {
       exercises: [],
     });
     markDayActive(date, 2).catch(() => {});
+    // Kept with its route so it can be opened, shared or saved again later.
+    await addCardio({ ...snap, kind }).catch(() => {});
   }
   return snap;
 }

@@ -1,0 +1,222 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
+import { Button, Card, Icon, Screen, Segmented, StatTile, TopBar, Txt } from '../../components/ui';
+import { colors } from '../../theme/opengym';
+import RouteMap, { ROUTE_GREEN } from '../../components/health/RouteMap';
+import ShareRouteSheet, { routePath } from '../../components/health/ShareRouteSheet';
+import { clock } from '../../services/cardioLiveService';
+import { cardioTotals, deleteCardio, getCardio, getCardioHistory, onCardioHistoryChange } from '../../services/cardioHistory';
+
+const THUMB = 56;
+const pace = (sec) => (sec ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} /km` : null);
+const dayLabel = (ts) =>
+  new Date(ts).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const timeLabel = (ts) => new Date(ts).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+const hours = (sec) => {
+  const h = Math.floor(sec / 3600);
+  const m = Math.round((sec % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m}m`;
+};
+
+const RANGES = [
+  { value: 'week', label: 'Week', days: 7 },
+  { value: 'month', label: 'Month', days: 30 },
+  { value: 'all', label: 'All', days: null },
+];
+
+/** The route's shape as a small green line (no map) for the list. */
+function RouteThumb({ route, kind }) {
+  const shape = useMemo(() => routePath(route, { x: 6, y: 6, w: THUMB - 12, h: THUMB - 12 }), [route]);
+  return (
+    <View style={styles.thumb}>
+      {shape ? (
+        <Svg width={THUMB} height={THUMB}>
+          <Path d={shape.d} stroke={ROUTE_GREEN} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </Svg>
+      ) : (
+        <Icon name={kind === 'run' ? 'run' : 'walk'} size={24} />
+      )}
+    </View>
+  );
+}
+
+/** Every walk and run, newest first, with totals for the week / month. */
+export default function CardioHistoryScreen({ navigation }) {
+  const [list, setList] = useState(null);
+  const [range, setRange] = useState('month');
+
+  useEffect(() => {
+    getCardioHistory().then(setList);
+    return onCardioHistoryChange((l) => setList([...l]));
+  }, []);
+
+  const days = RANGES.find((r) => r.value === range)?.days;
+  const inRange = useMemo(
+    () => (list || []).filter((a) => !days || a.startedAt >= Date.now() - days * 86400000),
+    [list, days],
+  );
+  const t = cardioTotals(inRange);
+
+  return (
+    <Screen header={<TopBar onBack={() => navigation.goBack()} title="Walks & runs" />}>
+      {list === null ? (
+        <ActivityIndicator color={colors.label2} />
+      ) : !list.length ? (
+        <Card style={styles.empty}>
+          <Icon name="walk" size={28} />
+          <Txt style={styles.emptyTitle}>No walks or runs yet</Txt>
+          <Txt style={styles.emptyText}>Each one you finish is saved here with its route, time, steps and calories.</Txt>
+          <Button title="Start a walk or run" onPress={() => navigation.navigate('Cardio')} />
+        </Card>
+      ) : (
+        <>
+          <Segmented options={RANGES} value={range} onChange={setRange} stretch />
+          <View style={styles.tiles}>
+            <StatTile label="Distance" value={t.km.toFixed(1)} unit="km" />
+            <StatTile label="Time" value={hours(t.sec)} />
+            <StatTile label="Burned" value={Math.round(t.kcal).toLocaleString('en-IN')} unit="kcal" tone="lime" />
+          </View>
+          <Txt style={styles.count}>
+            {t.count} {t.count === 1 ? 'activity' : 'activities'}
+            {t.steps ? ` · ${t.steps.toLocaleString('en-IN')} steps` : ''}
+          </Txt>
+          <Card padding={0} style={{ overflow: 'hidden' }}>
+            {inRange.map((a, i) => (
+              <Pressable
+                key={a.id}
+                onPress={() => navigation.navigate('CardioDetail', { id: a.id })}
+                style={({ pressed }) => [styles.row, i < inRange.length - 1 && styles.sep, pressed && { opacity: 0.6 }]}
+                accessibilityRole="button"
+                accessibilityLabel={`${a.label}, ${dayLabel(a.startedAt)}, ${a.km.toFixed(2)} kilometres`}
+              >
+                <RouteThumb route={a.route} kind={a.kind} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Txt style={styles.rowTitle}>
+                    {a.label} · {a.km.toFixed(2)} km
+                  </Txt>
+                  <Txt style={styles.rowMeta}>
+                    {clock(a.elapsedSec)} · {a.kcal} kcal{a.steps ? ` · ${a.steps.toLocaleString('en-IN')} steps` : ''}
+                  </Txt>
+                  <Txt style={styles.rowDate}>
+                    {dayLabel(a.startedAt)} · {timeLabel(a.startedAt)}
+                  </Txt>
+                </View>
+                <Icon name="chevron" size={16} color={colors.label3} />
+              </Pressable>
+            ))}
+            {!inRange.length ? <Txt style={[styles.rowMeta, { padding: 20, textAlign: 'center' }]}>Nothing in this period.</Txt> : null}
+          </Card>
+        </>
+      )}
+    </Screen>
+  );
+}
+
+/** One past walk / run: the route on the map, its numbers, and share / save as an image. */
+export function CardioDetailScreen({ navigation, route }) {
+  const id = route?.params?.id;
+  const [a, setA] = useState(undefined);
+  const [sharing, setSharing] = useState(false);
+
+  useEffect(() => {
+    getCardio(id).then(setA);
+  }, [id]);
+
+  const remove = useCallback(
+    () =>
+      Alert.alert('Delete this activity?', 'It is removed from your history on this phone.', [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await deleteCardio(id);
+            navigation.goBack();
+          },
+        },
+      ]),
+    [id, navigation],
+  );
+
+  if (a === undefined) {
+    return (
+      <Screen header={<TopBar onBack={() => navigation.goBack()} />}>
+        <ActivityIndicator color={colors.label2} />
+      </Screen>
+    );
+  }
+  if (!a) {
+    return (
+      <Screen header={<TopBar onBack={() => navigation.goBack()} />}>
+        <Txt style={styles.emptyText}>This activity is no longer saved.</Txt>
+      </Screen>
+    );
+  }
+
+  const hasRoute = (a.route || []).some((s) => s.length > 1);
+  const rows = [
+    ['Time', clock(a.elapsedSec)],
+    ['Distance', `${a.km.toFixed(2)} km`],
+    a.steps ? ['Steps', a.steps.toLocaleString('en-IN')] : null,
+    pace(a.paceSec) ? ['Pace', pace(a.paceSec)] : null,
+    ['Calories', `${a.kcal} kcal`],
+  ].filter(Boolean);
+
+  return (
+    <Screen
+      header={
+        <TopBar
+          onBack={() => navigation.goBack()}
+          title={a.label}
+          right={
+            <Pressable onPress={remove} hitSlop={10} accessibilityLabel="Delete activity" style={{ padding: 6 }}>
+              <Icon name="trash" size={20} color={colors.red} />
+            </Pressable>
+          }
+        />
+      }
+    >
+      <Txt style={styles.detailDate}>
+        {dayLabel(a.startedAt)} · {timeLabel(a.startedAt)}
+      </Txt>
+      {hasRoute ? (
+        <RouteMap route={a.route} height={280} />
+      ) : (
+        <Card style={styles.noMap}>
+          <Icon name={a.kind === 'run' ? 'run' : 'walk'} size={26} />
+          <Txt style={styles.rowMeta}>No route was recorded for this one.</Txt>
+        </Card>
+      )}
+      <Card style={{ paddingVertical: 4 }}>
+        {rows.map(([label, value], i) => (
+          <View key={label} style={[styles.sumRow, i < rows.length - 1 && styles.sep]}>
+            <Txt style={styles.sumLabel}>{label}</Txt>
+            <Txt style={styles.sumValue}>{value}</Txt>
+          </View>
+        ))}
+      </Card>
+      <Button title="Share or save image" icon="camera" onPress={() => setSharing(true)} />
+      <ShareRouteSheet visible={sharing} onClose={() => setSharing(false)} activity={a} />
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  empty: { alignItems: 'center', gap: 10, paddingVertical: 28 },
+  emptyTitle: { fontSize: 18, fontWeight: '700' },
+  emptyText: { fontSize: 14, color: colors.label2, textAlign: 'center', lineHeight: 20 },
+  tiles: { flexDirection: 'row', gap: 10 },
+  count: { fontSize: 13, color: colors.label2, marginHorizontal: 4 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, paddingHorizontal: 16 },
+  sep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.sep },
+  thumb: { width: THUMB, height: THUMB, borderRadius: 14, backgroundColor: colors.surface2, alignItems: 'center', justifyContent: 'center' },
+  rowTitle: { fontSize: 16, fontWeight: '600' },
+  rowMeta: { fontSize: 13, color: colors.label2 },
+  rowDate: { fontSize: 12, color: colors.label3 },
+  detailDate: { fontSize: 14, color: colors.label2, marginHorizontal: 4 },
+  noMap: { alignItems: 'center', gap: 8, paddingVertical: 28 },
+  sumRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 14 },
+  sumLabel: { fontSize: 15, color: colors.label2 },
+  sumValue: { fontSize: 15, fontWeight: '600' },
+});

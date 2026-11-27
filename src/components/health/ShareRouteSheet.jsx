@@ -3,6 +3,13 @@ import { Alert, Modal, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { captureRef } from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
+
+let MediaLibrary = null;
+try {
+  MediaLibrary = require('expo-media-library');
+} catch {
+  MediaLibrary = null;
+}
 import { Button, Segmented, Txt } from '../ui';
 import { colors } from '../../theme/opengym';
 import { ROUTE_GREEN } from './RouteMap';
@@ -13,7 +20,8 @@ const CARD_H = 450; // 2:3 — sits well on an Instagram story or post
 const PATH_BOX = { x: 28, y: 36, w: CARD_W - 56, h: 230 };
 
 /** The route as an SVG path scaled into a box (keeps its real shape). */
-function routePath(route) {
+export function routePath(route, box = PATH_BOX) {
+  const PATH_BOX = box;
   const pts = (route || []).flat();
   if (pts.length < 2) return null;
   const lat0 = (pts[0][0] * Math.PI) / 180;
@@ -57,7 +65,7 @@ const pace = (sec) => (sec ? `${Math.floor(sec / 60)}:${String(sec % 60).padStar
 export default function ShareRouteSheet({ visible, onClose, activity }) {
   const cardRef = useRef(null);
   const [look, setLook] = useState('card');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(null);
   const shape = useMemo(() => routePath(activity?.route), [activity]);
   if (!activity) return null;
 
@@ -71,10 +79,33 @@ export default function ShareRouteSheet({ visible, onClose, activity }) {
     activity.steps ? ['Steps', activity.steps.toLocaleString('en-IN')] : ['Pace', pace(activity.paceSec)],
   ];
 
-  const share = async () => {
-    setBusy(true);
+  const capture = () => captureRef(cardRef, { format: 'png', quality: 1, result: 'tmpfile', width: 1080, height: 1620 });
+
+  const save = async () => {
+    if (!MediaLibrary) {
+      Alert.alert('Update Fitsera', 'Saving images needs the latest Fitsera app from the store. You can still share it.');
+      return;
+    }
+    setBusy('save');
     try {
-      const uri = await captureRef(cardRef, { format: 'png', quality: 1, result: 'tmpfile', width: 1080, height: 1620 });
+      const perm = await MediaLibrary.requestPermissionsAsync(true, ['photo']);
+      if (!perm.granted) {
+        Alert.alert('Photos not allowed', 'Allow Fitsera to add photos in Settings to save the image.');
+        return;
+      }
+      await MediaLibrary.saveToLibraryAsync(await capture());
+      Alert.alert('Saved', 'The image is in your photos.');
+    } catch (e) {
+      Alert.alert('Could not save', e?.message || 'Please try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const share = async () => {
+    setBusy('share');
+    try {
+      const uri = await capture();
       if (!(await Sharing.isAvailableAsync())) {
         Alert.alert('Sharing not available', 'This phone can’t share images from apps.');
         return;
@@ -83,7 +114,7 @@ export default function ShareRouteSheet({ visible, onClose, activity }) {
     } catch (e) {
       Alert.alert('Could not share', e?.message || 'Please try again.');
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
@@ -91,7 +122,7 @@ export default function ShareRouteSheet({ visible, onClose, activity }) {
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
       <View style={styles.sheet}>
-        <Txt style={styles.title}>Share to Instagram</Txt>
+        <Txt style={styles.title}>Share or save</Txt>
         <Segmented
           options={[
             { value: 'card', label: 'Card' },
@@ -128,11 +159,20 @@ export default function ShareRouteSheet({ visible, onClose, activity }) {
                 </View>
               ))}
             </View>
+            <Txt style={[styles.date, { color: sub }]}>
+              {activity.label || 'Activity'}
+              {activity.startedAt
+                ? ` · ${new Date(activity.startedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`
+                : ''}
+            </Txt>
             <Txt style={[styles.brand, { color: sticker ? '#FFFFFF' : colors.lime }]}>FITSERA</Txt>
           </View>
         </View>
-        <Button title="Share" icon="chevron" loading={busy} onPress={share} />
-        <Txt style={styles.hint}>Pick Instagram in the list — or WhatsApp, or save the image.</Txt>
+        <View style={styles.actions}>
+          <Button title="Save image" variant="secondary" style={{ flex: 1 }} loading={busy === 'save'} disabled={Boolean(busy)} onPress={save} />
+          <Button title="Share" style={{ flex: 1 }} loading={busy === 'share'} disabled={Boolean(busy)} onPress={share} />
+        </View>
+        <Txt style={styles.hint}>Share opens WhatsApp, Instagram, Snapchat and every other app on your phone.</Txt>
       </View>
     </Modal>
   );
@@ -150,6 +190,8 @@ const styles = StyleSheet.create({
   stat: { width: '50%', gap: 2 },
   statLabel: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.6 },
   statValue: { fontSize: 22, fontWeight: '700', letterSpacing: -0.4 },
+  actions: { flexDirection: 'row', gap: 10 },
+  date: { position: 'absolute', bottom: 16, left: 24, fontSize: 12, fontWeight: '600' },
   brand: { position: 'absolute', bottom: 16, right: 22, fontSize: 13, fontWeight: '800', letterSpacing: 2 },
   hint: { fontSize: 12, color: colors.label3, textAlign: 'center' },
 });
