@@ -32,6 +32,7 @@ export default function CardioScreen({ navigation, route }) {
   const [path, setPath] = useState([]);
   const [here, setHere] = useState(null);
   const [sharing, setSharing] = useState(false);
+  const [onMap, setOnMap] = useState(false);
   const [past, setPast] = useState([]);
   const [me, setMe] = useState(undefined); // undefined = looking, null = not allowed
   const [watchTry, setWatchTry] = useState(0);
@@ -94,7 +95,10 @@ export default function CardioScreen({ navigation, route }) {
   const title = live.active ? live.label : summary ? `${summary.label} saved` : 'Walk or run';
 
   return (
-    <Screen header={<TopBar onBack={() => navigation.goBack()} title={live.active ? title : undefined} />}>
+    <Screen
+      scrollEnabled={!onMap}
+      header={<TopBar onBack={() => navigation.goBack()} title={live.active ? title : undefined} />}
+    >
       {live.active ? (
         <>
           <View style={styles.hero}>
@@ -106,7 +110,7 @@ export default function CardioScreen({ navigation, route }) {
               {clock(live.elapsedSec)}
             </Txt>
           </View>
-          <RouteMap route={path} center={here} live height={230} />
+          <RouteMap onTouching={setOnMap} route={path} center={here} live height={230} />
           <View style={styles.tiles}>
             <StatTile label="Steps" value={live.steps.toLocaleString('en-IN')} />
             <StatTile label="Distance" value={live.km.toFixed(2)} unit="km" />
@@ -131,7 +135,7 @@ export default function CardioScreen({ navigation, route }) {
       ) : summary ? (
         <>
           <Heading title={title} subtitle="Added to today's activity and streak." />
-          {summary.route?.length ? <RouteMap route={summary.route} height={240} /> : null}
+          {summary.route?.length ? <RouteMap onTouching={setOnMap} route={summary.route} height={240} /> : null}
           <Card style={styles.summary}>
             <SummaryRow label="Time" value={clock(summary.elapsedSec)} />
             <SummaryRow label="Steps" value={summary.steps.toLocaleString('en-IN')} />
@@ -150,7 +154,7 @@ export default function CardioScreen({ navigation, route }) {
         <>
           <Heading title="Walk or run" subtitle="Your route on the map, with time, steps and calories." />
           <View>
-            <RouteMap route={[]} center={here || me} me={me} live height={220} />
+            <RouteMap onTouching={setOnMap} route={[]} center={here || me} me={me} live height={220} />
             {!me ? (
               <View style={styles.mapNote} pointerEvents="box-none">
                 {me === null ? (

@@ -4,9 +4,11 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { captureRef } from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
 
+// The function-style API (saveToLibraryAsync) now lives under /legacy; the main entry
+// throws "deprecated" for it.
 let MediaLibrary = null;
 try {
-  MediaLibrary = require('expo-media-library');
+  MediaLibrary = require('expo-media-library/legacy');
 } catch {
   MediaLibrary = null;
 }
@@ -93,7 +95,8 @@ export default function ShareRouteSheet({ visible, onClose, activity }) {
         Alert.alert('Photos not allowed', 'Allow Fitsera to add photos in Settings to save the image.');
         return;
       }
-      await MediaLibrary.saveToLibraryAsync(await capture());
+      const uri = await capture();
+      await MediaLibrary.saveToLibraryAsync(uri.startsWith('file://') ? uri : `file://${uri}`);
       Alert.alert('Saved', 'The image is in your photos.');
     } catch (e) {
       Alert.alert('Could not save', e?.message || 'Please try again.');

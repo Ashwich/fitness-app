@@ -88,6 +88,9 @@ export default function TodayScreen({ navigation }) {
   const { day, iso, isToday, canGoBack, canGoForward, shiftDay } = useSelectedDay();
   const [weightLog, setWeightLog] = useState([]);
   const [doneWorkouts, setDoneWorkouts] = useState([]);
+  // Gym workouts and walks / runs get their own rows.
+  const gymDone = doneWorkouts.filter((w) => !w.cardio);
+  const cardioDone = doneWorkouts.filter((w) => w.cardio);
   const [profile, setProfile] = useState(null);
   const [steps, setSteps] = useState(0);
   const [stepGoal, setStepGoalState] = useState(10000);
@@ -389,7 +392,7 @@ export default function TodayScreen({ navigation }) {
               onPress={() => navigation.navigate('PeriodTrackingScreen')}
             />
           ) : null}
-          <ListRow left={<IconTile name="eat" />} onPress={() => navigation.navigate('NutritionDiaryScreen')}>
+          <ListRow left={<IconTile name="eat" />} onPress={() => navigation.navigate('MainTabs', { screen: 'Eat' })}>
             <View style={styles.rowHead}>
               <Txt style={styles.rowTitle}>Calories</Txt>
               <Txt style={styles.rowValue}>
@@ -398,35 +401,58 @@ export default function TodayScreen({ navigation }) {
             </View>
             <ProgressBar value={kcalGoal ? eaten / kcalGoal : 0} style={{ marginTop: 6 }} />
           </ListRow>
-          {isToday && !doneWorkouts.length ? (
+          {isToday && !gymDone.length ? (
             <ListRow
               left={<IconTile name="train" />}
               title={workout?.title || 'Workout'}
               subtitle={workout?.subtitle || 'Open your plan'}
               onPress={() => navigation.navigate('Train')}
               right={<PillButton title="Start" onPress={() => navigation.navigate('Train')} />}
-              last
+              last={!cardioDone.length}
             />
           ) : (
             <ListRow
-              left={<IconTile name="train" bg={doneWorkouts.length ? colors.lime : undefined} />}
-              title={doneWorkouts.length ? doneWorkouts.map((w) => w.dayName || 'Workout').join(', ') : 'No workout logged'}
+              left={<IconTile name="train" bg={gymDone.length ? colors.lime : undefined} />}
+              title={gymDone.length ? gymDone.map((w) => w.dayName || 'Workout').join(', ') : 'No workout logged'}
               subtitle={
-                doneWorkouts.length
+                gymDone.length
                   ? [
-                      `${doneWorkouts.reduce((t, w) => t + (w.durationMin || 0), 0)} min`,
-                      ...(() => {
-                        const ex = doneWorkouts.reduce((t, w) => t + (w.exercises || []).filter((e) => e.done).length, 0);
-                        const st = doneWorkouts.reduce((t, w) => t + (w.cardio?.steps || 0), 0);
-                        return [ex ? `${ex} exercises done` : null, st ? `${fmt(st)} steps` : null].filter(Boolean);
+                      `${gymDone.reduce((t, w) => t + (w.durationMin || 0), 0)} min`,
+                      (() => {
+                        const ex = gymDone.reduce((t, w) => t + (w.exercises || []).filter((e) => e.done).length, 0);
+                        return ex ? `${ex} exercises done` : null;
                       })(),
-                    ].join(' · ')
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
                   : 'Rest day'
               }
               onPress={() => navigation.navigate('Train')}
-              last
+              last={!cardioDone.length}
             />
           )}
+          {cardioDone.length ? (
+            <ListRow
+              left={<IconTile name={cardioDone.some((w) => w.cardio?.kind === 'run') ? 'run' : 'walk'} bg={colors.lime} />}
+              title={cardioDone.map((w) => w.dayName || (w.cardio?.kind === 'run' ? 'Run' : 'Walk')).join(', ')}
+              subtitle={[
+                `${cardioDone.reduce((t, w) => t + (w.durationMin || 0), 0)} min`,
+                (() => {
+                  const km = cardioDone.reduce((t, w) => t + (w.cardio?.km || 0), 0);
+                  return km ? `${km.toFixed(2)} km` : null;
+                })(),
+                (() => {
+                  const st = cardioDone.reduce((t, w) => t + (w.cardio?.steps || 0), 0);
+                  return st ? `${fmt(st)} steps` : null;
+                })(),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              chevron
+              onPress={() => navigation.navigate('CardioHistory')}
+              last
+            />
+          ) : null}
         </ListCard>
       </Section>
 

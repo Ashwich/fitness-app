@@ -129,6 +129,7 @@ export function CardioDetailScreen({ navigation, route }) {
   const id = route?.params?.id;
   const [a, setA] = useState(undefined);
   const [sharing, setSharing] = useState(false);
+  const [onMap, setOnMap] = useState(false);
 
   useEffect(() => {
     getCardio(id).then(setA);
@@ -176,6 +177,7 @@ export function CardioDetailScreen({ navigation, route }) {
 
   return (
     <Screen
+      scrollEnabled={!onMap}
       header={
         <TopBar
           onBack={() => navigation.goBack()}
@@ -192,7 +194,7 @@ export function CardioDetailScreen({ navigation, route }) {
         {dayLabel(a.startedAt)} · {timeLabel(a.startedAt)}
       </Txt>
       {hasRoute ? (
-        <RouteMap route={a.route} height={280} />
+        <RouteMap route={a.route} height={280} onTouching={setOnMap} />
       ) : (
         <Card style={styles.noMap}>
           <Icon name={a.kind === 'run' ? 'run' : 'walk'} size={26} />

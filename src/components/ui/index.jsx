@@ -68,6 +68,7 @@ export const Screen = ({
   refreshing,
   onRefresh,
   scroll = true,
+  scrollEnabled = true,
   contentStyle,
   edges = ['top'],
 }) => {
@@ -89,6 +90,7 @@ export const Screen = ({
             footer && !keyboard && { paddingBottom: 120 + bottomInset },
             contentStyle,
           ]}
+          scrollEnabled={scrollEnabled}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
           automaticallyAdjustKeyboardInsets

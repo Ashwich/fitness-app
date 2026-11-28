@@ -92,7 +92,7 @@ function setMe(lat, lng) {
 function recenter() { follow = true; if (nowMarker) map.easeTo({ center: nowMarker.getLngLat(), zoom: 16 }); }
 </script></body></html>`;
 
-export default function RouteMap({ route, center, me, live = false, height = 260, style }) {
+export default function RouteMap({ route, center, me, live = false, height = 260, style, onTouching }) {
   const ref = useRef(null);
   const [loaded, setLoaded] = useState(false);
   const first = (route || []).flat()[0];
@@ -120,8 +120,17 @@ export default function RouteMap({ route, center, me, live = false, height = 260
   if (!WebView) {
     return <View style={[styles.box, { height }, style]} />;
   }
+  // Tell the screen a finger is on the map, so the page doesn't scroll instead of the map
+  // panning (the page's scroll would otherwise take the drag).
+  const touch = onTouching
+    ? {
+        onTouchStart: () => onTouching(true),
+        onTouchEnd: () => onTouching(false),
+        onTouchCancel: () => onTouching(false),
+      }
+    : {};
   return (
-    <View style={[styles.box, { height }, style]}>
+    <View style={[styles.box, { height }, style]} {...touch}>
       <WebView
         ref={ref}
         source={source}
@@ -132,6 +141,9 @@ export default function RouteMap({ route, center, me, live = false, height = 260
         scrollEnabled={false}
         style={{ backgroundColor: 'transparent' }}
         androidLayerType="hardware"
+        nestedScrollEnabled
+        bounces={false}
+        overScrollMode="never"
         setSupportMultipleWindows={false}
       />
       {!loaded ? (
