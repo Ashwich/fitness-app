@@ -47,6 +47,7 @@ import {
   getNextDayIndex,
   loadPlan,
 } from './trainState';
+import { maybeAskForRating } from '../../services/rateApp';
 
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '');
 const exMeta = (ex) => [cap(ex.target || ex.bodyPart), cap(ex.equipment)].filter(Boolean).join(' · ');
@@ -252,6 +253,7 @@ export default function TrainScreen({ navigation }) {
       getLastSetsMap().then(setLastSets).catch(() => {});
       setExpanded(null);
       await markDayActive(todayISO(), 3).catch(() => {});
+      setTimeout(() => maybeAskForRating(), 2500);
       await advanceDay(session.day, days.length);
       setNextDay((session.day + 1) % Math.max(1, days.length));
       setSession(null);

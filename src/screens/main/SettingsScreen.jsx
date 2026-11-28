@@ -31,6 +31,24 @@ import {
 import { formatWeight, setUnits, useUnits } from '../../services/unitsService';
 import { calorieGoalsOf, fmt, goalLabel, primaryGoalOf } from '../../utils/profileTargets';
 import { getReadableError } from '../../utils/apiError';
+import { rateApp } from '../../services/rateApp';
+import { checkForUpdate, currentVersion, openUpdate } from '../../services/appUpdate';
+
+async function checkUpdates() {
+  try {
+    const u = await checkForUpdate({ ignoreSnooze: true });
+    if (!u) {
+      Alert.alert('You are up to date', 'You have the latest version of Fitsera.');
+      return;
+    }
+    Alert.alert('New version available', u.notes || 'Update for the latest features and fixes.', [
+      { text: 'Later', style: 'cancel' },
+      { text: 'Update', onPress: () => openUpdate(u.url) },
+    ]);
+  } catch {
+    Alert.alert('Could not check', 'Please check your internet and try again.');
+  }
+}
 
 export default function SettingsScreen({ navigation }) {
   const { logout, user } = useAuth();
@@ -150,6 +168,13 @@ export default function SettingsScreen({ navigation }) {
             subtitle="Food scanning, insights and more"
             chevron
             onPress={() => navigation.navigate('Premium')}
+          />
+          <ListRow title="Rate Fitsera" subtitle="Tell us how we are doing on the store" chevron onPress={rateApp} />
+          <ListRow
+            title="Check for updates"
+            value={currentVersion() ? `v${currentVersion()}` : undefined}
+            chevron
+            onPress={checkUpdates}
           />
           <ListRow
             title="Watch & health data"

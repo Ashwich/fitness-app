@@ -8,6 +8,7 @@ import { AppLoader } from '../components/AppLoader';
 import { Icon } from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
 import { GymLinkedModal } from '../components/GymLinkedModal';
+import UpdatePrompt from '../components/UpdatePrompt';
 import { remindersChanged, syncReminders } from '../services/notificationService';
 import { syncHealthHistory } from '../services/healthHistory';
 import { syncCardio } from '../services/cardioHistory';
@@ -210,6 +211,7 @@ export const AppNavigator = () => {
   return (
     <NavigationContainer ref={navigationRef} theme={navTheme}>
       {token ? <AuthenticatedNavigator /> : <AuthNavigator />}
+      <UpdatePrompt />
     </NavigationContainer>
   );
 };

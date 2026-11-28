@@ -18,6 +18,7 @@ import {
 import { askLocation, currentRoute, hereNow, onRouteChange, watchHere } from '../../services/routeTracker';
 import RouteMap from '../../components/health/RouteMap';
 import ShareRouteSheet from '../../components/health/ShareRouteSheet';
+import { maybeAskForRating } from '../../services/rateApp';
 
 /**
  * Start a walk or run: live time, steps, distance and calories here and in a
@@ -84,6 +85,7 @@ export default function CardioScreen({ navigation, route }) {
           setBusy(true);
           const done = await finishCardio();
           setSummary(done);
+          if (done?.elapsedSec >= 300) setTimeout(() => maybeAskForRating(), 1500);
           setBusy(false);
         },
       },
