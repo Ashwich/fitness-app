@@ -18,8 +18,6 @@ import CardioScreen from '../screens/main/CardioScreen';
 import FastingScreen from '../screens/main/FastingScreen';
 import CardioHistoryScreen, { CardioDetailScreen } from '../screens/main/CardioHistoryScreen';
 import WorkoutBuilderScreen from '../screens/main/WorkoutBuilderScreen';
-import PremiumScreen from '../screens/main/PremiumScreen';
-import FoodScanScreen from '../screens/main/FoodScanScreen';
 
 const navigationRef = createNavigationContainerRef();
 import { colors, FONT_FAMILY } from '../theme/opengym';
@@ -180,8 +178,6 @@ const AuthenticatedNavigator = () => {
       <RootStack.Screen name="CardioDetail" component={CardioDetailScreen} />
       <RootStack.Screen name="Fasting" component={FastingScreen} />
       <RootStack.Screen name="WorkoutBuilder" component={WorkoutBuilderScreen} />
-      <RootStack.Screen name="Premium" component={PremiumScreen} options={{ presentation: 'modal' }} />
-      <RootStack.Screen name="FoodScan" component={FoodScanScreen} />
       <RootStack.Screen name="Vitals" component={VitalsScreen} />
       <RootStack.Screen name="Metric" component={MetricScreen} />
       <RootStack.Screen name="Weight" component={WeightScreen} />

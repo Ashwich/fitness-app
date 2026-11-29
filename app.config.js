@@ -63,6 +63,19 @@ export default {
         // Phone step counter for live walk / run tracking.
         'android.permission.ACTIVITY_RECOGNITION',
       ],
+      // Google Play only allows reading the photo library for photo apps. Saving the share
+      // card goes through MediaStore (no permission) and profile photos use the system
+      // photo picker, so these are never needed.
+      blockedPermissions: [
+        'android.permission.READ_MEDIA_IMAGES',
+        'android.permission.READ_MEDIA_VIDEO',
+        'android.permission.READ_MEDIA_AUDIO',
+        'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
+        'android.permission.ACCESS_MEDIA_LOCATION',
+        'android.permission.RECORD_AUDIO',
+        // From the default template; Fitsera never draws over other apps.
+        'android.permission.SYSTEM_ALERT_WINDOW',
+      ],
     },
     web: {
       favicon: './assets/favicon.png',
@@ -94,7 +107,9 @@ export default {
         'expo-media-library',
         {
           savePhotosPermission: 'Fitsera saves your walk and run images to your photos when you tap Save.',
-          photosPermission: 'Fitsera saves your walk and run images to your photos when you tap Save.',
+          // Same text as the photo picker (profile photo); Android saves without any photo
+          // permission (see the blocked permissions below).
+          photosPermission: 'Fitsera opens your photos so you can choose a profile photo.',
           isAccessMediaLocationEnabled: false,
         },
       ],
@@ -106,6 +121,8 @@ export default {
         {
           locationWhenInUsePermission:
             'Fitsera uses your location to draw your walk or run on the map, like a route tracker. It is only used while you record an activity.',
+          locationAlwaysPermission:
+            'Fitsera uses your location to draw your walk or run on the map, also while your phone is locked during the activity.',
           locationAlwaysAndWhenInUsePermission:
             'Fitsera uses your location to draw your walk or run on the map, also while your phone is locked during the activity.',
           isIosBackgroundLocationEnabled: true,
@@ -153,13 +170,11 @@ export default {
       [
         'expo-image-picker',
         {
-          cameraPermission: 'Fitsera uses the camera to scan your meal and work out its calories and macros.',
-          photosPermission: 'Fitsera opens your photos so you can scan a picture of your meal.',
+          cameraPermission: 'Fitsera uses the camera to scan your gym attendance QR code and to take a profile photo.',
+          photosPermission: 'Fitsera opens your photos so you can choose a profile photo.',
           microphonePermission: false,
         },
       ],
-      // Fitsera Premium subscriptions (App Store / Google Play billing).
-      'expo-iap',
       '@bacons/apple-targets',
       'expo-status-bar',
       [

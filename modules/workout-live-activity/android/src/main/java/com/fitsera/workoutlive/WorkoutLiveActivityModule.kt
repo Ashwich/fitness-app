@@ -54,6 +54,12 @@ class WorkoutLiveActivityModule : Module() {
       }
       Unit
     }
+
+    // Share card → Pictures/Fitsera, without a photos permission (see GallerySaver).
+    AsyncFunction("saveImageToGallery") { path: String ->
+      val ctx = context ?: throw IllegalStateException("App not ready")
+      GallerySaver.save(ctx, path)
+    }
   }
 
   companion object {

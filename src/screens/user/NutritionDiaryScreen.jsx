@@ -1027,30 +1027,6 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
                 autoFocus={true}
               />
 
-              {searchQuery.trim().length < 2 ? (
-                <TouchableOpacity
-                  style={styles.scanBtn}
-                  onPress={() => {
-                    const params = { meal: selectedMeal, date: selectedDate };
-                    // Opened straight from Eat: swap this screen for the scanner (back returns to Eat).
-                    if (direct) {
-                      navigation.replace('FoodScan', params);
-                      return;
-                    }
-                    setShowFoodModal(false);
-                    setSelectedMeal(null);
-                    navigation.navigate('FoodScan', params);
-                  }}
-                  accessibilityRole="button"
-                >
-                  <Ionicons name="camera-outline" size={20} color={colors.onLime} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.scanTitle}>Scan food with camera</Text>
-                    <Text style={styles.scanSub}>Snap your plate — we find the foods and macros</Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.onLime} />
-                </TouchableOpacity>
-              ) : null}
 
               {searchQuery.trim().length < 2 && myFoods.length > 0 && (
                 <View>
@@ -1598,17 +1574,6 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
 };
 
 const styles = StyleSheet.create({
-  scanBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 14,
-    marginBottom: 12,
-    borderRadius: 16,
-    backgroundColor: colors.lime,
-  },
-  scanTitle: { fontSize: 15, fontWeight: '700', color: colors.onLime, fontFamily: FONT_FAMILY },
-  scanSub: { fontSize: 12, color: colors.onLime, marginTop: 1, fontFamily: FONT_FAMILY },
   myFoodsHint: { fontSize: 12, color: colors.label3, marginTop: 4, marginBottom: 8, fontFamily: FONT_FAMILY },
   editMacros: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 6, paddingVertical: 10, marginTop: 4 },
   editMacrosText: { color: colors.accent, fontSize: 14, fontWeight: '600', textDecorationLine: 'underline', fontFamily: FONT_FAMILY },

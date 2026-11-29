@@ -3,6 +3,8 @@ import { Alert, Modal, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { captureRef } from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
+import { Platform } from 'react-native';
+import WorkoutLiveNative from '../../../modules/workout-live-activity';
 
 // The function-style API (saveToLibraryAsync) now lives under /legacy; the main entry
 // throws "deprecated" for it.
@@ -84,6 +86,25 @@ export default function ShareRouteSheet({ visible, onClose, activity }) {
   const capture = () => captureRef(cardRef, { format: 'png', quality: 1, result: 'tmpfile', width: 1080, height: 1620 });
 
   const save = async () => {
+    // Android: straight into Pictures/Fitsera (no photos permission needed).
+    if (Platform.OS === 'android') {
+      setBusy('save');
+      try {
+        if (!WorkoutLiveNative?.saveImageToGallery) throw new Error('UNSUPPORTED');
+        const uri = await capture();
+        await WorkoutLiveNative.saveImageToGallery(uri.startsWith('file://') ? uri : `file://${uri}`);
+        Alert.alert('Saved', 'The image is in your gallery, in Pictures › Fitsera.');
+      } catch (e) {
+        if (/UNSUPPORTED/.test(String(e?.message))) {
+          Alert.alert('Use Share instead', 'Saving needs Android 10 or newer. Tap Share and pick your gallery or Files.');
+        } else {
+          Alert.alert('Could not save', e?.message || 'Please try again.');
+        }
+      } finally {
+        setBusy(null);
+      }
+      return;
+    }
     if (!MediaLibrary) {
       Alert.alert('Update Fitsera', 'Saving images needs the latest Fitsera app from the store. You can still share it.');
       return;

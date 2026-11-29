@@ -163,12 +163,6 @@ export default function SettingsScreen({ navigation }) {
 
       <Section title="App">
         <ListCard>
-          <ListRow
-            title="Fitsera Premium"
-            subtitle="Food scanning, insights and more"
-            chevron
-            onPress={() => navigation.navigate('Premium')}
-          />
           <ListRow title="Rate Fitsera" subtitle="Tell us how we are doing on the store" chevron onPress={rateApp} />
           <ListRow
             title="Check for updates"
