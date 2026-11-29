@@ -176,6 +176,8 @@ export default {
         },
       ],
       '@bacons/apple-targets',
+      // iOS 27 won't launch an app without the UIScene life cycle.
+      './plugins/withSceneLifecycle',
       'expo-status-bar',
       [
         'expo-notifications',
