@@ -265,25 +265,13 @@ export const calculateCaloriesBurned = async (steps, profile) => {
       return 0;
     }
     
-    // Average calories per step varies by weight
-    // Formula: calories per step = (weight in kg * 0.0005) + 0.02
-    // This gives approximately 0.04-0.05 calories per step for average weight
-    const weightKg = profile?.weightKg || 70;
-    const caloriesPerStep = (weightKg * 0.0005) + 0.02;
-    const totalCalories = steps * caloriesPerStep;
-    
-    console.log('[HealthService] Calories calculation:', {
-      steps,
-      weightKg,
-      caloriesPerStep: caloriesPerStep.toFixed(4),
-      totalCalories: Math.round(totalCalories),
-    });
-    
-    return Math.round(totalCalories);
+    // Active calories for walking those steps: 0.5 kcal per kg per km over a stride from
+    // height (≈ 0.03 kcal a step at 78 kg / 177 cm). See utils/burn.js.
+    const { stepKcal } = require('../utils/burn');
+    return Math.round(stepKcal(steps, profile?.weightKg || 70, profile?.heightCm));
   } catch (error) {
     console.error('Error calculating calories:', error);
-    // Fallback: ~0.04 calories per step (standard estimate)
-    return Math.round(steps * 0.04);
+    return Math.round(steps * 0.03);
   }
 };
 

@@ -16,6 +16,7 @@ import {
   Pill,
   RadioList,
   Section,
+  Segmented,
   Stepper,
   Txt,
 } from '../ui';
@@ -30,7 +31,7 @@ import {
   fmt,
 } from '../../utils/profileTargets';
 import { bmiCategory, calculateBmi } from '../../utils/autoGoals';
-import { cmToFtIn, kgToLb, useUnits } from '../../services/unitsService';
+import { cmToFtIn, ftInToCm, kgToLb, setHeightUnit, useHeightUnit, useUnits } from '../../services/unitsService';
 
 /* ------------------------------------------------------------ About you */
 
@@ -104,7 +105,10 @@ export function BodyForm({ value, onChange }) {
   const cat = bmiCategory(bmi);
   const catLabel = cat === 'Healthy' ? 'Healthy range' : cat;
   const imperial = units === 'imperial';
+  const heightUnit = useHeightUnit();
+  const feet = heightUnit === 'ft';
   const h = cmToFtIn(value.heightCm);
+  const totalIn = h.ft * 12 + h.inch;
 
   return (
     <>
@@ -114,23 +118,51 @@ export function BodyForm({ value, onChange }) {
       />
       <Card style={styles.sliderCard}>
         <View style={styles.sliderHead}>
-          <Txt style={styles.sliderLabel}>Height</Txt>
-          <Txt style={styles.sliderValue}>
-            {imperial ? `${h.ft}′ ${h.inch}″` : value.heightCm}
-            {imperial ? null : <Txt style={styles.sliderUnit}> cm</Txt>}
+          <View style={{ gap: 8 }}>
+            <Txt style={styles.sliderLabel}>Height</Txt>
+            <Segmented
+              size="sm"
+              inset
+              value={heightUnit}
+              onChange={setHeightUnit}
+              options={[
+                { value: 'ft', label: 'ft / in' },
+                { value: 'cm', label: 'cm' },
+              ]}
+            />
+          </View>
+          <Txt style={styles.sliderValue} accessibilityLabel={feet ? `${h.ft} feet ${h.inch} inches` : `${value.heightCm} centimetres`}>
+            {feet ? `${h.ft}′ ${h.inch}″` : value.heightCm}
+            {feet ? null : <Txt style={styles.sliderUnit}> cm</Txt>}
           </Txt>
         </View>
-        <Slider
-          label="Height in centimetres"
-          min={130}
-          max={220}
-          value={value.heightCm}
-          onChange={(x) => onChange({ ...value, heightCm: x })}
-        />
+        {feet ? (
+          // Whole inches: 4′ 3″ to 7′ 3″ (stored as cm).
+          <Slider
+            label="Height in inches"
+            min={51}
+            max={87}
+            value={totalIn}
+            onChange={(x) => onChange({ ...value, heightCm: ftInToCm(0, x) })}
+          />
+        ) : (
+          <Slider
+            label="Height in centimetres"
+            min={130}
+            max={220}
+            value={value.heightCm}
+            onChange={(x) => onChange({ ...value, heightCm: x })}
+          />
+        )}
         <View style={styles.sliderEnds}>
-          <Txt style={styles.endLabel}>{imperial ? '4′ 3″' : '130'}</Txt>
-          <Txt style={styles.endLabel}>{imperial ? '7′ 3″' : '220'}</Txt>
+          <Txt style={styles.endLabel}>{feet ? '4′ 3″' : '130'}</Txt>
+          <Txt style={styles.endLabel}>{feet ? '7′ 3″' : '220'}</Txt>
         </View>
+        {feet ? (
+          <Txt style={styles.endLabel}>
+            {h.ft}.{h.inch} ft · {value.heightCm} cm
+          </Txt>
+        ) : null}
       </Card>
 
       <Card style={styles.sliderCard}>

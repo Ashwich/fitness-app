@@ -1,0 +1,17 @@
+diff --git a/node_modules/@react-native-firebase/auth/android/src/main/java/io/invertase/firebase/auth/ReactNativeFirebaseAuthModule.java b/node_modules/@react-native-firebase/auth/android/src/main/java/io/invertase/firebase/auth/ReactNativeFirebaseAuthModule.java
+index 1f58c0f..d1cf9cf 100644
+--- a/node_modules/@react-native-firebase/auth/android/src/main/java/io/invertase/firebase/auth/ReactNativeFirebaseAuthModule.java
++++ b/node_modules/@react-native-firebase/auth/android/src/main/java/io/invertase/firebase/auth/ReactNativeFirebaseAuthModule.java
+@@ -2046,7 +2046,11 @@ class ReactNativeFirebaseAuthModule extends ReactNativeFirebaseModule {
+       case "facebook.com":
+         return FacebookAuthProvider.getCredential(authToken);
+       case "google.com":
+-        return GoogleAuthProvider.getCredential(authToken, authSecret);
++        // JS sends "" for a missing access token; Firebase rejects empty strings
++        // ("accessToken cannot be empty"), so pass null instead (fitsera patch).
++        return GoogleAuthProvider.getCredential(
++            authToken == null || authToken.isEmpty() ? null : authToken,
++            authSecret == null || authSecret.isEmpty() ? null : authSecret);
+       case "twitter.com":
+         return TwitterAuthProvider.getCredential(authToken, authSecret);
+       case "github.com":

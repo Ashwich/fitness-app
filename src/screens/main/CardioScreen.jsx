@@ -13,6 +13,7 @@ import {
   pauseCardio,
   restoreCardio,
   resumeCardio,
+  snapshot,
   startCardio,
 } from '../../services/cardioLiveService';
 import { askLocation, currentRoute, hereNow, onRouteChange, watchHere } from '../../services/routeTracker';
@@ -72,6 +73,18 @@ export default function CardioScreen({ navigation, route }) {
       setBusy(false);
     }
   };
+
+  // Swiped on Today ("swipe → run, ← walk"): start straight away, unless one is already going.
+  useEffect(() => {
+    if (!route?.params?.autostart) return undefined;
+    navigation.setParams({ autostart: false });
+    const t = setTimeout(async () => {
+      await restoreCardio();
+      if (!snapshot().active) start();
+    }, 250);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const finish = () =>
     Alert.alert(`Finish ${live.label?.toLowerCase() || 'activity'}?`, 'It will be saved to today.', [

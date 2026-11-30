@@ -54,3 +54,48 @@ export function formatHeight(cm, units) {
   }
   return `${Math.round(cm)} cm`;
 }
+
+/* ------------------------------------------------ height: centimetres or feet */
+
+// Height has its own choice: in India most people give height in feet (5′ 5″, "5.5")
+// but weight in kg. Feet is the default; stored values are always centimetres.
+const HEIGHT_KEY = 'fitsera_height_unit';
+const heightListeners = new Set();
+let heightUnit = 'ft';
+
+AsyncStorage.getItem(HEIGHT_KEY)
+  .then((v) => {
+    if (v === 'cm' || v === 'ft') {
+      heightUnit = v;
+      heightListeners.forEach((l) => l(v));
+    }
+  })
+  .catch(() => {});
+
+export async function setHeightUnit(unit) {
+  heightUnit = unit === 'cm' ? 'cm' : 'ft';
+  heightListeners.forEach((l) => l(heightUnit));
+  await AsyncStorage.setItem(HEIGHT_KEY, heightUnit).catch(() => {});
+}
+
+/** 'ft' | 'cm' for showing and entering height. */
+export function useHeightUnit() {
+  const [unit, set] = useState(heightUnit);
+  useEffect(() => {
+    heightListeners.add(set);
+    return () => heightListeners.delete(set);
+  }, []);
+  return unit;
+}
+
+export const ftInToCm = (ft, inch) => Math.round((Number(ft) * 12 + Number(inch)) * 2.54);
+
+/** 177 → "5′ 10″" in feet, "177 cm" otherwise. */
+export function heightLabel(cm, unit = heightUnit) {
+  if (!cm) return '—';
+  if (unit === 'ft') {
+    const { ft, inch } = cmToFtIn(cm);
+    return `${ft}′ ${inch}″`;
+  }
+  return `${Math.round(cm)} cm`;
+}

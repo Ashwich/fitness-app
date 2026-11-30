@@ -91,7 +91,16 @@ export async function signInWithGoogle() {
   if (!idToken) {
     throw new Error('Google Sign-In did not return an ID token');
   }
-  const credential = auth.GoogleAuthProvider.credential(idToken);
+  // Pass the access token too: @react-native-firebase v25 otherwise sends "" for it, which
+  // Firebase on Android rejects ("accessToken cannot be empty"). See also the patch in
+  // patches/@react-native-firebase+auth+*.patch.
+  let accessToken = null;
+  try {
+    accessToken = (await GoogleSignin.getTokens())?.accessToken || null;
+  } catch {
+    accessToken = null;
+  }
+  const credential = auth.GoogleAuthProvider.credential(idToken, accessToken);
   const userCred = await auth().signInWithCredential(credential);
   const firebaseIdToken = await userCred.user.getIdToken(true);
   return {

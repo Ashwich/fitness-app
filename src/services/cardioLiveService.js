@@ -10,6 +10,7 @@
  * exact count between two times (works after the app was in the background); on Android
  * the live step counter is added up while the session runs.
  */
+import { activeKcal, stepKcal } from '../utils/burn';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { isRunningInExpoGo } from 'expo';
@@ -99,10 +100,9 @@ export function snapshot() {
   const stepKm = (steps * strideM) / 1000;
   // The GPS route is the better distance once there is enough of it.
   const km = gpsMeters > 50 ? gpsMeters / 1000 : stepKm;
-  // Same per-step estimate as the daily total, scaled up for running; time-based when the
-  // phone has no step sensor.
-  const perStep = (kg * 0.0005 + 0.02) * k.perStep;
-  const kcal = steps > 0 ? steps * perStep : (k.met * kg * elapsedSec) / 3600;
+  // Active calories from how far and how fast you actually went: nothing while standing
+  // still, more per minute the faster you move (see utils/burn.js).
+  const kcal = activeKcal({ km, sec: elapsedSec, kg });
   return {
     active: true,
     kind: session.kind,
@@ -367,6 +367,7 @@ export async function finishCardio() {
   const snap = snapshot();
   const kind = session.kind;
   const bodyKg = session.bodyKg;
+  const heightCm = session.heightCm;
   stopSteps();
   stopLoops();
   session = null;
@@ -380,7 +381,7 @@ export async function finishCardio() {
   if (snap.elapsedSec >= 60 || snap.steps >= 100) {
     // Steps already count towards the day's burn, so only the extra a run burns over
     // walking those steps goes in as workout calories.
-    const walkKcal = snap.steps * ((Number(bodyKg) || 70) * 0.0005 + 0.02);
+    const walkKcal = stepKcal(snap.steps, bodyKg, heightCm);
     const date = toLocalISODate(new Date(snap.startedAt));
     await saveWorkoutLog({
       date,
