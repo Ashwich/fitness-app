@@ -24,6 +24,7 @@ import { toLocalISODate } from '../../utils/date';
 import { bmiOf, calorieGoalsOf, fmt, goalLabel, primaryGoalOf } from '../../utils/profileTargets';
 import { kgToLb, useUnits } from '../../services/unitsService';
 import { streakFrom } from './TodayScreen';
+import { BadgesCard } from './BadgesScreen';
 import { getPeriodSettings, isPeriodFlow } from '../../services/periodTrackingService';
 
 const SHADES = [colors.surface3, colors.ring, colors.label3, colors.ink];
@@ -332,6 +333,8 @@ export default function ProfileScreen({ navigation }) {
           ))}
         </View>
       </View>
+
+      <BadgesCard onOpen={() => navigation.navigate('Badges')} />
 
       <Heatmap map={map} />
       <MonthCalendar

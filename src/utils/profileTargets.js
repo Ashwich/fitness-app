@@ -53,7 +53,8 @@ export const DIET_TYPES = [
   { value: 'NON_VEG', label: 'Non-veg' },
 ];
 
-export const SESSION_LENGTHS = [30, 45, 60, 90];
+// 0 = no workouts (pairs with 0 workouts a week).
+export const SESSION_LENGTHS = [0, 15, 30, 45, 60, 75, 90, 120, 150, 180];
 
 /** Backend stores goalType as gain | loss | maintain for diet templates. */
 export const goalTypeFor = (primaryGoal) => {

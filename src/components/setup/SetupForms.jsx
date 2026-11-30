@@ -169,6 +169,20 @@ export function BodyForm({ value, onChange }) {
 
 export function PlanForm({ value, onChange }) {
   const set = (k) => (x) => onChange({ ...value, [k]: x });
+  // No workouts ⇄ no session time: setting one to zero zeroes the other, and leaving
+  // zero on one side brings the other back to a normal value.
+  const setPerWeek = (n) =>
+    onChange({
+      ...value,
+      workoutsPerWeek: n,
+      sessionMinutes: n === 0 ? 0 : value.sessionMinutes || 45,
+    });
+  const setMinutes = (m) =>
+    onChange({
+      ...value,
+      sessionMinutes: m,
+      workoutsPerWeek: m === 0 ? 0 : value.workoutsPerWeek || 3,
+    });
   return (
     <>
       <Heading title="Your plan" subtitle="Your goal and routine shape your calories and workouts." />
@@ -187,18 +201,18 @@ export function PlanForm({ value, onChange }) {
                 label="workouts a week"
                 value={value.workoutsPerWeek}
                 minWidth={28}
-                onDecrease={() => set('workoutsPerWeek')(Math.max(1, value.workoutsPerWeek - 1))}
-                onIncrease={() => set('workoutsPerWeek')(Math.min(7, value.workoutsPerWeek + 1))}
+                onDecrease={() => setPerWeek(Math.max(0, value.workoutsPerWeek - 1))}
+                onIncrease={() => setPerWeek(Math.min(7, value.workoutsPerWeek + 1))}
               />
             }
           />
           <View style={styles.sessionBlock}>
             <Txt style={styles.sessionTitle}>Session length</Txt>
             <ChoiceGrid
-              options={SESSION_LENGTHS.map((d) => ({ value: d, label: `${d} min` }))}
+              options={SESSION_LENGTHS.map((d) => ({ value: d, label: d === 0 ? 'None' : d >= 120 ? `${d / 60} h` : `${d} min` }))}
               value={value.sessionMinutes}
-              onChange={set('sessionMinutes')}
-              columns={4}
+              onChange={setMinutes}
+              columns={5}
               height={44}
               inset
             />

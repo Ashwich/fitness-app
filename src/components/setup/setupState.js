@@ -17,6 +17,9 @@ const validDate = (v) => {
 /** Profile (server shape) → editable form state, with sensible defaults. */
 export function profileToSetup(profile = {}) {
   const p = profile || {};
+  // 0 is a real answer (no workouts), so only fall back when it was never set.
+  const perWeekSet = p.workoutsPerWeek != null && p.workoutsPerWeek !== '';
+  const perWeek = perWeekSet ? Number(p.workoutsPerWeek) || 0 : 3;
   return {
     about: {
       fullName: p.fullName || '',
@@ -31,8 +34,8 @@ export function profileToSetup(profile = {}) {
     plan: {
       primaryGoal: primaryGoalOf(p) || 'muscle_gain',
       activityLevel: p.activityLevel || 'moderately_active',
-      workoutsPerWeek: Number(p.workoutsPerWeek) || 3,
-      sessionMinutes: sessionMinutesOf(p) || 45,
+      workoutsPerWeek: perWeek,
+      sessionMinutes: perWeek === 0 ? 0 : sessionMinutesOf(p) || 45,
     },
     dietType: p.dietType || 'VEG',
   };

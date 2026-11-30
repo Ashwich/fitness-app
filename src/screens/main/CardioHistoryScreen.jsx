@@ -129,7 +129,6 @@ export function CardioDetailScreen({ navigation, route }) {
   const id = route?.params?.id;
   const [a, setA] = useState(undefined);
   const [sharing, setSharing] = useState(false);
-  const [onMap, setOnMap] = useState(false);
 
   useEffect(() => {
     getCardio(id).then(setA);
@@ -167,17 +166,14 @@ export function CardioDetailScreen({ navigation, route }) {
   }
 
   const hasRoute = (a.route || []).some((s) => s.length > 1);
-  const rows = [
-    ['Time', clock(a.elapsedSec)],
-    ['Distance', `${a.km.toFixed(2)} km`],
-    a.steps ? ['Steps', a.steps.toLocaleString('en-IN')] : null,
-    pace(a.paceSec) ? ['Pace', pace(a.paceSec)] : null,
-    ['Calories', `${a.kcal} kcal`],
-  ].filter(Boolean);
+  const p = pace(a.paceSec);
 
+  // Fixed layout (no page scroll): the map fills the free space and can be dragged and
+  // zoomed; the button on the map brings the whole route back into view.
   return (
     <Screen
-      scrollEnabled={!onMap}
+      scroll={false}
+      contentStyle={styles.detailContent}
       header={
         <TopBar
           onBack={() => navigation.goBack()}
@@ -194,22 +190,23 @@ export function CardioDetailScreen({ navigation, route }) {
         {dayLabel(a.startedAt)} · {timeLabel(a.startedAt)}
       </Txt>
       {hasRoute ? (
-        <RouteMap route={a.route} height={280} onTouching={setOnMap} />
+        <RouteMap route={a.route} height={null} style={styles.detailMap} />
       ) : (
-        <Card style={styles.noMap}>
+        <Card style={[styles.noMap, styles.detailMap]}>
           <Icon name={a.kind === 'run' ? 'run' : 'walk'} size={26} />
           <Txt style={styles.rowMeta}>No route was recorded for this one.</Txt>
         </Card>
       )}
-      <Card style={{ paddingVertical: 4 }}>
-        {rows.map(([label, value], i) => (
-          <View key={label} style={[styles.sumRow, i < rows.length - 1 && styles.sep]}>
-            <Txt style={styles.sumLabel}>{label}</Txt>
-            <Txt style={styles.sumValue}>{value}</Txt>
-          </View>
-        ))}
-      </Card>
-      <Button title="Share or save image" icon="camera" onPress={() => setSharing(true)} />
+      <View style={styles.tiles}>
+        <StatTile label="Time" value={clock(a.elapsedSec)} size={18} />
+        <StatTile label="Distance" value={a.km.toFixed(2)} unit="km" size={18} />
+        <StatTile label="Burned" value={a.kcal} unit="kcal" tone="lime" size={18} />
+      </View>
+      <View style={styles.tiles}>
+        <StatTile label="Steps" value={a.steps ? a.steps.toLocaleString('en-IN') : '—'} size={18} />
+        <StatTile label="Pace" value={p ? p.replace(' /km', '') : '—'} unit={p ? '/km' : null} size={18} />
+      </View>
+      <Button title="Share or save image" icon="share" onPress={() => setSharing(true)} />
       <ShareRouteSheet visible={sharing} onClose={() => setSharing(false)} activity={a} />
     </Screen>
   );
@@ -228,6 +225,8 @@ const styles = StyleSheet.create({
   rowMeta: { fontSize: 13, color: colors.label2 },
   rowDate: { fontSize: 12, color: colors.label3 },
   detailDate: { fontSize: 14, color: colors.label2, marginHorizontal: 4 },
+  detailMap: { flex: 1, minHeight: 240 },
+  detailContent: { paddingTop: 8, gap: 12 },
   noMap: { alignItems: 'center', gap: 8, paddingVertical: 28 },
   sumRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 14 },
   sumLabel: { fontSize: 15, color: colors.label2 },

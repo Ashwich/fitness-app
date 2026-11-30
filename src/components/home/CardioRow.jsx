@@ -30,6 +30,8 @@ export default function CardioRow({ navigation }) {
         left={<IconTile name="walk" />}
         title="Walk or run"
         subtitle="Live time, steps and calories"
+        // The whole row opens the screen; the pills jump straight to walk or run.
+        onPress={() => navigation.navigate('Cardio')}
         right={
           <View style={styles.btns}>
             <PillButton title="Walk" onPress={() => navigation.navigate('Cardio', { kind: 'walk' })} />

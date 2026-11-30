@@ -9,6 +9,7 @@ import { Icon } from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
 import { GymLinkedModal } from '../components/GymLinkedModal';
 import UpdatePrompt from '../components/UpdatePrompt';
+import BadgeCelebration from '../components/badges/BadgeCelebration';
 import { remindersChanged, syncReminders } from '../services/notificationService';
 import { syncHealthHistory } from '../services/healthHistory';
 import { syncCardio } from '../services/cardioHistory';
@@ -17,6 +18,7 @@ import { restoreCardio, setCardioOpener } from '../services/cardioLiveService';
 import CardioScreen from '../screens/main/CardioScreen';
 import FastingScreen from '../screens/main/FastingScreen';
 import CardioHistoryScreen, { CardioDetailScreen } from '../screens/main/CardioHistoryScreen';
+import BadgesScreen from '../screens/main/BadgesScreen';
 import WorkoutBuilderScreen from '../screens/main/WorkoutBuilderScreen';
 
 const navigationRef = createNavigationContainerRef();
@@ -109,6 +111,8 @@ const MainTabs = ({ navigation }) => {
         <Tabs.Screen name="Profile" component={ProfileScreen} />
       </Tabs.Navigator>
       <GymLinkedModal onOpenGym={() => navigation.navigate('MainTabs', { screen: 'Gym' })} />
+      {/* "Badge unlocked" moment, from anywhere in the app. */}
+      <BadgeCelebration onOpenBadges={() => navigation.navigate('Badges')} />
     </>
   );
 };
@@ -176,6 +180,7 @@ const AuthenticatedNavigator = () => {
       <RootStack.Screen name="Cardio" component={CardioScreen} />
       <RootStack.Screen name="CardioHistory" component={CardioHistoryScreen} />
       <RootStack.Screen name="CardioDetail" component={CardioDetailScreen} />
+      <RootStack.Screen name="Badges" component={BadgesScreen} />
       <RootStack.Screen name="Fasting" component={FastingScreen} />
       <RootStack.Screen name="WorkoutBuilder" component={WorkoutBuilderScreen} />
       <RootStack.Screen name="Vitals" component={VitalsScreen} />

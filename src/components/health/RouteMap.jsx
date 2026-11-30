@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { colors } from '../../theme/opengym';
+import { Icon } from '../ui';
 
 let WebView = null;
 try {
@@ -17,15 +18,21 @@ export const ROUTE_GREEN = '#16A34A';
  *
  * route   segments of [lat, lng(, t)] — a new segment after each pause
  * center  [lat, lng] to show before the route has any points
+ * me      [lat, lng] live "you are here" dot (before a walk / run starts)
  * live    keep the current position in view (until the person drags the map)
+ *
+ * The page is built once and never reloaded; everything after that is sent in. The page
+ * posts "ready" once MapLibre has loaded, and only then is the route / dot sent, so nothing
+ * is lost to a page that isn't ready yet. Put the map in a screen that doesn't scroll so
+ * drags pan the map instead of the page.
  */
-const html = (center, live) => `<!doctype html>
+const html = (live) => `<!doctype html>
 <html><head>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
-html,body,#m{margin:0;padding:0;height:100%;width:100%;background:#EEF0EA}
+html,body,#m{margin:0;padding:0;height:100%;width:100%;background:#EEF0EA;touch-action:none;overscroll-behavior:none}
 .maplibregl-ctrl-attrib,.maplibregl-ctrl-logo{display:none!important}
 .dot{width:16px;height:16px;border-radius:8px;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .now{background:${ROUTE_GREEN}}
@@ -35,17 +42,21 @@ html,body,#m{margin:0;padding:0;height:100%;width:100%;background:#EEF0EA}
 @keyframes p{0%{transform:scale(.5);opacity:1}100%{transform:scale(1.6);opacity:0}}
 </style></head><body><div id="m"></div>
 <script>
-var follow = ${live ? 'true' : 'false'};
+var LIVE = ${live ? 'true' : 'false'};
+var follow = LIVE;
+function post(m){ try { window.ReactNativeWebView.postMessage(m); } catch (e) {} }
 var map = new maplibregl.Map({
   container: 'm',
   style: 'https://tiles.openfreemap.org/styles/liberty',
-  center: [${center[1]}, ${center[0]}],
-  zoom: ${center[0] ? 15.5 : 2},
+  center: [78.9, 22.5],
+  zoom: 3.6,
   attributionControl: false,
   pitchWithRotate: false,
-  dragRotate: false
+  dragRotate: false,
+  touchPitch: false
 });
-var ready = false, pending = null, nowMarker = null, startMarker = null;
+map.touchZoomRotate.disableRotation();
+var ready = false, nowMarker = null, startMarker = null, meMarker = null, placed = false, lastBounds = null;
 function el(cls){ var d=document.createElement('div'); d.className='dot '+cls; return d; }
 map.on('load', function () {
   map.addSource('route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -56,87 +67,103 @@ map.on('load', function () {
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: { 'line-color': '${ROUTE_GREEN}', 'line-width': 5.5 } });
   ready = true;
-  if (pending) setRoute(pending);
+  post('ready');
 });
-map.on('dragstart', function () { follow = false; });
+map.on('dragstart', function () { follow = false; post('moved'); });
+map.on('zoomstart', function (e) { if (e.originalEvent) { follow = false; post('moved'); } });
+function setCenter(lat, lng) {
+  if (placed) return;
+  placed = true;
+  map.jumpTo({ center: [lng, lat], zoom: 15.5 });
+}
+function fit(animate) {
+  if (!lastBounds) return false;
+  map.fitBounds(lastBounds, { padding: 44, duration: animate ? 500 : 0, maxZoom: 17 });
+  return true;
+}
 function setRoute(segs) {
-  if (!ready) { pending = segs; return; }
   var lines = segs.filter(function (s) { return s.length > 1; })
     .map(function (s) { return s.map(function (p) { return [p[1], p[0]]; }); });
   map.getSource('route').setData({ type: 'Feature', geometry: { type: 'MultiLineString', coordinates: lines }, properties: {} });
   var all = [].concat.apply([], segs);
   if (!all.length) return;
   var first = all[0], last = all[all.length - 1];
-  if (!startMarker) startMarker = new maplibregl.Marker({ element: el('start') }).setLngLat([first[1], first[0]]).addTo(map);
-  else startMarker.setLngLat([first[1], first[0]]);
+  if (!startMarker) startMarker = new maplibregl.Marker({ element: el('start') }).addTo(map);
+  startMarker.setLngLat([first[1], first[0]]);
   if (!nowMarker) nowMarker = new maplibregl.Marker({ element: el('now') }).addTo(map);
   nowMarker.setLngLat([last[1], last[0]]);
-  if (${live ? 'true' : 'false'}) {
-    if (follow) map.easeTo({ center: [last[1], last[0]], zoom: Math.max(map.getZoom(), 15), duration: 600 });
-  } else if (all.length > 1) {
-    var b = new maplibregl.LngLatBounds([first[1], first[0]], [first[1], first[0]]);
-    all.forEach(function (p) { b.extend([p[1], p[0]]); });
-    map.fitBounds(b, { padding: 36, duration: 0, maxZoom: 17 });
-  } else {
-    map.jumpTo({ center: [last[1], last[0]], zoom: 16 });
+  var b = new maplibregl.LngLatBounds([first[1], first[0]], [first[1], first[0]]);
+  all.forEach(function (p) { b.extend([p[1], p[0]]); });
+  lastBounds = b;
+  if (LIVE) {
+    if (follow) map.easeTo({ center: [last[1], last[0]], zoom: placed ? Math.max(map.getZoom(), 15) : 16, duration: placed ? 600 : 0 });
+    placed = true;
+  } else if (!placed) {
+    placed = true;
+    if (all.length > 1) fit(false); else map.jumpTo({ center: [last[1], last[0]], zoom: 16 });
   }
 }
-var meMarker = null, meCentred = false;
 function setMe(lat, lng) {
-  if (!ready) { map.once('load', function () { setMe(lat, lng); }); return; }
   if (!meMarker) { var d = document.createElement('div'); d.className = 'me'; meMarker = new maplibregl.Marker({ element: d }).addTo(map); }
   meMarker.setLngLat([lng, lat]);
-  if (!meCentred) { meCentred = true; map.jumpTo({ center: [lng, lat], zoom: 16 }); }
+  if (!placed) { placed = true; map.jumpTo({ center: [lng, lat], zoom: 16 }); }
   else if (follow) map.easeTo({ center: [lng, lat], duration: 600 });
 }
-function recenter() { follow = true; if (nowMarker) map.easeTo({ center: nowMarker.getLngLat(), zoom: 16 }); }
+function recenter() {
+  follow = LIVE;
+  if (LIVE) {
+    var at = nowMarker || meMarker;
+    if (at) map.easeTo({ center: at.getLngLat(), zoom: Math.max(map.getZoom(), 16), duration: 500 });
+  } else if (!fit(true) && meMarker) {
+    map.easeTo({ center: meMarker.getLngLat(), zoom: 16, duration: 500 });
+  }
+}
 </script></body></html>`;
 
-export default function RouteMap({ route, center, me, live = false, height = 260, style, onTouching }) {
+export default function RouteMap({ route, center, me, live = false, height = 260, style }) {
   const ref = useRef(null);
-  const [loaded, setLoaded] = useState(false);
-  const first = (route || []).flat()[0];
-  // Built once; later route updates are sent in, so the map doesn't reload.
-  const source = useMemo(
-    () => ({ html: html(first || center || [0, 0], live), baseUrl: 'https://tiles.openfreemap.org/' }),
+  // Bumped each time the page reports MapLibre is ready (also after a reload).
+  const [ready, setReady] = useState(0);
+  const [moved, setMoved] = useState(false);
+  const source = useMemo(() => ({ html: html(live), baseUrl: 'https://tiles.openfreemap.org/' }), [live]);
+
+  const run = (js) => ready && ref.current?.injectJavaScript(`try{${js}}catch(e){} true;`);
+
+  const centerKey = center ? `${center[0]},${center[1]}` : '';
+  useEffect(() => {
+    if (center) run(`setCenter(${center[0]}, ${center[1]});`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [Boolean(first || center), live],
-  );
+  }, [ready, centerKey]);
 
   useEffect(() => {
-    if (!loaded || !ref.current) return;
     const segs = (route || []).map((s) => s.map((p) => [p[0], p[1]]));
-    ref.current.injectJavaScript(`setRoute(${JSON.stringify(segs)}); true;`);
-  }, [route, loaded]);
+    run(`setRoute(${JSON.stringify(segs)});`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, route]);
 
-  // "You are here" dot (before a walk / run starts).
   const meKey = me ? `${me[0].toFixed(6)},${me[1].toFixed(6)}` : '';
   useEffect(() => {
-    if (!loaded || !ref.current || !me) return;
-    ref.current.injectJavaScript(`setMe(${me[0]}, ${me[1]}); true;`);
+    if (me) run(`setMe(${me[0]}, ${me[1]});`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meKey, loaded]);
+  }, [ready, meKey]);
 
   if (!WebView) {
-    return <View style={[styles.box, { height }, style]} />;
+    return <View style={[styles.box, height != null && { height }, style]} />;
   }
-  // Tell the screen a finger is on the map, so the page doesn't scroll instead of the map
-  // panning (the page's scroll would otherwise take the drag).
-  const touch = onTouching
-    ? {
-        onTouchStart: () => onTouching(true),
-        onTouchEnd: () => onTouching(false),
-        onTouchCancel: () => onTouching(false),
-      }
-    : {};
+  const hasSomething = Boolean(me || (route || []).some((s) => s.length));
   return (
-    <View style={[styles.box, { height }, style]} {...touch}>
+    <View style={[styles.box, height != null && { height }, style]}>
       <WebView
         ref={ref}
         source={source}
         originWhitelist={['*']}
-        onLoadStart={() => setLoaded(false)}
-        onLoadEnd={() => setLoaded(true)}
+        onMessage={(e) => {
+          const m = e.nativeEvent.data;
+          if (m === 'ready') {
+            setMoved(false);
+            setReady((n) => n + 1);
+          } else if (m === 'moved') setMoved(true);
+        }}
         javaScriptEnabled
         scrollEnabled={false}
         style={{ backgroundColor: 'transparent' }}
@@ -146,10 +173,24 @@ export default function RouteMap({ route, center, me, live = false, height = 260
         overScrollMode="never"
         setSupportMultipleWindows={false}
       />
-      {!loaded ? (
+      {!ready ? (
         <View style={styles.loading} pointerEvents="none">
           <ActivityIndicator color={colors.label2} />
         </View>
+      ) : null}
+      {ready && hasSomething && moved ? (
+        <Pressable
+          onPress={() => {
+            setMoved(false);
+            run('recenter();');
+          }}
+          style={({ pressed }) => [styles.locate, pressed && { opacity: 0.7 }]}
+          accessibilityRole="button"
+          accessibilityLabel={live ? 'Back to my location' : 'Show the whole route'}
+          hitSlop={8}
+        >
+          <Icon name={live ? 'locate' : 'expand'} size={20} />
+        </Pressable>
       ) : null}
     </View>
   );
@@ -158,4 +199,20 @@ export default function RouteMap({ route, center, me, live = false, height = 260
 const styles = StyleSheet.create({
   box: { borderRadius: 20, overflow: 'hidden', backgroundColor: '#EEF0EA' },
   loading: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  locate: {
+    position: 'absolute',
+    right: 12,
+    bottom: 12,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 3,
+  },
 });

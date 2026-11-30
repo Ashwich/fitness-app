@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
-import { Button, Card, Heading, Icon, ListCard, ListRow, Screen, StatTile, TopBar, Txt } from '../../components/ui';
+import { Button, Icon, ListCard, ListRow, Screen, StatTile, TopBar, Txt } from '../../components/ui';
 import { cardioTotals, getCardioHistory, onCardioHistoryChange } from '../../services/cardioHistory';
 import { colors } from '../../theme/opengym';
 import { fetchProfile } from '../../api/services/profileService';
@@ -19,10 +19,12 @@ import { askLocation, currentRoute, hereNow, onRouteChange, watchHere } from '..
 import RouteMap from '../../components/health/RouteMap';
 import ShareRouteSheet from '../../components/health/ShareRouteSheet';
 import { maybeAskForRating } from '../../services/rateApp';
+import { requestBadgeCheck } from '../../services/badges';
 
 /**
  * Start a walk or run: live time, steps, distance and calories here and in a
  * notification (Live Activity on iPhone). Finishing saves it to today's workouts.
+ * The screen doesn't scroll: the map takes the free space, so drags pan the map.
  */
 export default function CardioScreen({ navigation, route }) {
   const [kind, setKind] = useState(route?.params?.kind || 'walk');
@@ -32,7 +34,6 @@ export default function CardioScreen({ navigation, route }) {
   const [path, setPath] = useState([]);
   const [here, setHere] = useState(null);
   const [sharing, setSharing] = useState(false);
-  const [onMap, setOnMap] = useState(false);
   const [past, setPast] = useState([]);
   const [me, setMe] = useState(undefined); // undefined = looking, null = not allowed
   const [watchTry, setWatchTry] = useState(0);
@@ -86,31 +87,37 @@ export default function CardioScreen({ navigation, route }) {
           setBusy(true);
           const done = await finishCardio();
           setSummary(done);
-          if (done?.elapsedSec >= 300) setTimeout(() => maybeAskForRating(), 1500);
+          // New step badges get their moment; the rating ask waits until after it.
+          setTimeout(() => requestBadgeCheck({ force: true }), 600);
+          if (done?.elapsedSec >= 300) setTimeout(() => maybeAskForRating(), 6000);
           setBusy(false);
         },
       },
     ]);
 
   const title = live.active ? live.label : summary ? `${summary.label} saved` : 'Walk or run';
+  const pace = summary?.paceSec
+    ? `${Math.floor(summary.paceSec / 60)}:${String(summary.paceSec % 60).padStart(2, '0')}`
+    : null;
 
   return (
     <Screen
-      scrollEnabled={!onMap}
-      header={<TopBar onBack={() => navigation.goBack()} title={live.active ? title : undefined} />}
+      scroll={false}
+      contentStyle={styles.content}
+      header={<TopBar onBack={() => navigation.goBack()} title={title} />}
     >
       {live.active ? (
         <>
           <View style={styles.hero}>
-            <View style={[styles.badge, live.paused && { backgroundColor: colors.surface2 }]}>
-              <Icon name={live.kind === 'run' ? 'run' : 'walk'} size={18} />
-              <Txt style={styles.badgeText}>{live.paused ? 'Paused' : 'In progress'}</Txt>
-            </View>
             <Txt style={styles.clock} accessibilityLabel={`Time ${clock(live.elapsedSec)}`}>
               {clock(live.elapsedSec)}
             </Txt>
+            <View style={[styles.badge, live.paused && { backgroundColor: colors.surface2 }]}>
+              <Icon name={live.kind === 'run' ? 'run' : 'walk'} size={16} />
+              <Txt style={styles.badgeText}>{live.paused ? 'Paused' : 'In progress'}</Txt>
+            </View>
           </View>
-          <RouteMap onTouching={setOnMap} route={path} center={here} live height={230} />
+          <RouteMap route={path} center={here} live height={null} style={styles.map} />
           <View style={styles.tiles}>
             <StatTile label="Steps" value={live.steps.toLocaleString('en-IN')} />
             <StatTile label="Distance" value={live.km.toFixed(2)} unit="km" />
@@ -127,34 +134,53 @@ export default function CardioScreen({ navigation, route }) {
           </View>
           <Txt style={styles.foot}>
             {live.gps ? 'Your route is drawn in green, also with the screen off. ' : 'Allow location to draw your route on the map. '}
-            {Platform.OS === 'ios'
-              ? 'Shown on your lock screen.'
-              : 'Shown in your notifications, with pause and finish.'}
+            {Platform.OS === 'ios' ? 'Shown on your lock screen.' : 'Shown in your notifications, with pause and finish.'}
           </Txt>
         </>
       ) : summary ? (
         <>
-          <Heading title={title} subtitle="Added to today's activity and streak." />
-          {summary.route?.length ? <RouteMap onTouching={setOnMap} route={summary.route} height={240} /> : null}
-          <Card style={styles.summary}>
-            <SummaryRow label="Time" value={clock(summary.elapsedSec)} />
-            <SummaryRow label="Steps" value={summary.steps.toLocaleString('en-IN')} />
-            <SummaryRow label="Distance" value={`${summary.km.toFixed(2)} km`} />
-            {summary.paceSec ? (
-              <SummaryRow label="Pace" value={`${Math.floor(summary.paceSec / 60)}:${String(summary.paceSec % 60).padStart(2, '0')} /km`} />
-            ) : null}
-            <SummaryRow label="Calories" value={`${summary.kcal} kcal`} last />
-          </Card>
-          <Button title="Share or save image" variant="secondary" icon="camera" onPress={() => setSharing(true)} />
-          <Button title="Done" onPress={() => navigation.goBack()} />
-          <Button title="Start another" variant="ghost" onPress={() => setSummary(null)} />
-          <Button title="All my walks & runs" variant="ghost" onPress={() => navigation.navigate('CardioHistory')} />
+          {summary.route?.some((seg) => seg.length > 1) ? (
+            <RouteMap route={summary.route} height={null} style={styles.map} />
+          ) : (
+            <View style={[styles.map, styles.noRoute]}>
+              <Icon name={summary.kind === 'run' ? 'run' : 'walk'} size={30} />
+              <Txt style={styles.foot}>Added to today&apos;s activity and streak.</Txt>
+            </View>
+          )}
+          <View style={styles.tiles}>
+            <StatTile label="Time" value={clock(summary.elapsedSec)} size={18} />
+            <StatTile label="Distance" value={summary.km.toFixed(2)} unit="km" size={18} />
+            <StatTile label="Burned" value={summary.kcal} unit="kcal" tone="lime" size={18} />
+          </View>
+          <View style={styles.tiles}>
+            <StatTile label="Steps" value={summary.steps.toLocaleString('en-IN')} size={18} />
+            <StatTile label="Pace" value={pace || '—'} unit={pace ? '/km' : null} size={18} />
+          </View>
+          <View style={styles.row}>
+            <Button
+              style={{ flex: 1 }}
+              title="Share / save"
+              variant="secondary"
+              icon="share"
+              onPress={() => setSharing(true)}
+            />
+            <Button style={{ flex: 1 }} title="Done" onPress={() => navigation.goBack()} />
+          </View>
+          <View style={styles.row}>
+            <Button style={{ flex: 1 }} height={44} title="Start another" variant="ghost" onPress={() => setSummary(null)} />
+            <Button
+              style={{ flex: 1 }}
+              height={44}
+              title="All walks & runs"
+              variant="ghost"
+              onPress={() => navigation.navigate('CardioHistory')}
+            />
+          </View>
         </>
       ) : (
         <>
-          <Heading title="Walk or run" subtitle="Your route on the map, with time, steps and calories." />
-          <View>
-            <RouteMap onTouching={setOnMap} route={[]} center={here || me} me={me} live height={220} />
+          <View style={styles.map}>
+            <RouteMap route={[]} center={here || me} me={me} live height={null} style={{ flex: 1 }} />
             {!me ? (
               <View style={styles.mapNote} pointerEvents="box-none">
                 {me === null ? (
@@ -169,7 +195,7 @@ export default function CardioScreen({ navigation, route }) {
                     <Txt style={styles.mapNoteText}>Allow location to see where you are</Txt>
                   </Pressable>
                 ) : (
-                  <View style={styles.mapNoteBox}>
+                  <View style={styles.mapNoteBox} pointerEvents="none">
                     <Txt style={styles.mapNoteText}>Finding your location…</Txt>
                   </View>
                 )}
@@ -187,7 +213,7 @@ export default function CardioScreen({ navigation, route }) {
                   accessibilityState={{ selected: on }}
                   style={[styles.choice, on && styles.choiceOn]}
                 >
-                  <Icon name={k.icon} size={30} color={on ? colors.onInk : colors.label} />
+                  <Icon name={k.icon} size={24} color={on ? colors.onInk : colors.label} />
                   <Txt style={[styles.choiceText, on && { color: colors.onInk }]}>{k.label}</Txt>
                 </Pressable>
               );
@@ -223,48 +249,38 @@ function PastCard({ past, onOpen }) {
   );
 }
 
-function SummaryRow({ label, value, last }) {
-  return (
-    <View style={[styles.sumRow, !last && styles.sumSep]}>
-      <Txt style={styles.sumLabel}>{label}</Txt>
-      <Txt style={styles.sumValue}>{value}</Txt>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  hero: { alignItems: 'center', gap: 12, paddingVertical: 24 },
+  content: { paddingTop: 8, gap: 12 },
+  map: { flex: 1, minHeight: 220, borderRadius: 20, overflow: 'hidden' },
+  noRoute: { backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 8 },
+  hero: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4 },
   badge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 12,
-    height: 32,
-    borderRadius: 16,
+    height: 30,
+    borderRadius: 15,
     backgroundColor: colors.lime,
   },
   badgeText: { fontSize: 13, fontWeight: '600' },
-  clock: { fontSize: 64, fontWeight: '700', letterSpacing: -1, fontVariant: ['tabular-nums'] },
+  clock: { fontSize: 48, fontWeight: '700', letterSpacing: -1, fontVariant: ['tabular-nums'] },
   tiles: { flexDirection: 'row', gap: 10 },
   row: { flexDirection: 'row', gap: 10 },
   foot: { fontSize: 12, color: colors.label3, textAlign: 'center', marginHorizontal: 16 },
   choice: {
     flex: 1,
-    height: 128,
-    borderRadius: 22,
+    height: 64,
+    borderRadius: 18,
     backgroundColor: colors.surface,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
   },
   choiceOn: { backgroundColor: colors.ink },
   choiceText: { fontSize: 17, fontWeight: '600' },
-  summary: { paddingVertical: 4 },
   mapNote: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 14 },
   mapNoteBox: { backgroundColor: colors.surface, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16 },
   mapNoteText: { fontSize: 13, fontWeight: '600' },
-  sumRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 14 },
-  sumSep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.sep },
-  sumLabel: { fontSize: 15, color: colors.label2 },
-  sumValue: { fontSize: 15, fontWeight: '600' },
 });

@@ -112,6 +112,24 @@ const ICONS = {
       <Path d="M8 3v4M16 3v4M4 10h16" />
     </>
   ),
+  // Crosshair: back to my location.
+  locate: (
+    <>
+      <Circle cx="12" cy="12" r="7" />
+      <Circle cx="12" cy="12" r="2.5" />
+      <Path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+    </>
+  ),
+  // Four corners: show the whole route.
+  expand: <Path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />,
+  download: <Path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
+  share: <Path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />,
+  medal: (
+    <>
+      <Circle cx="12" cy="15" r="6" />
+      <Path d="M8.5 10 6 3h4l2 4 2-4h4l-2.5 7M12 12.5l.9 1.8 2 .3-1.45 1.4.35 2-1.8-.95-1.8.95.35-2-1.45-1.4 2-.3z" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 20, color = colors.label, strokeWidth = 1.75 }) {
