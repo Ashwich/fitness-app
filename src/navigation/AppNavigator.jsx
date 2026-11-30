@@ -13,6 +13,7 @@ import BadgeCelebration from '../components/badges/BadgeCelebration';
 import { remindersChanged, syncReminders } from '../services/notificationService';
 import { syncHealthHistory } from '../services/healthHistory';
 import { syncCardio } from '../services/cardioHistory';
+import { syncWaterLive } from '../services/waterLive';
 import { setupWorkoutNotifications } from '../services/workoutLiveService';
 import { restoreCardio, setCardioOpener } from '../services/cardioLiveService';
 import CardioScreen from '../screens/main/CardioScreen';
@@ -140,11 +141,15 @@ const AuthenticatedNavigator = () => {
     // Save wearable history to the account (throttled inside to every few hours).
     syncHealthHistory().catch(() => {});
     syncCardio().catch(() => {});
+    // Water bottle on the lock screen / in notifications (and glasses logged from it).
+    syncWaterLive();
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') {
         remindersChanged();
         syncHealthHistory().catch(() => {});
         syncCardio().catch(() => {});
+        // iPhone ends Live Activities after about 8 hours; opening the app brings it back.
+        syncWaterLive();
       }
     });
     return () => sub.remove();

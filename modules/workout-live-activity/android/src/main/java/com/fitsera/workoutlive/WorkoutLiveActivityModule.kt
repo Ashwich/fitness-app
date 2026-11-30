@@ -3,6 +3,7 @@ package com.fitsera.workoutlive
 import android.content.Context
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import org.json.JSONObject
 import java.lang.ref.WeakReference
 
 /**
@@ -17,7 +18,7 @@ class WorkoutLiveActivityModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("WorkoutLiveActivity")
 
-    Events("onChange")
+    Events("onChange", "onWater")
 
     OnCreate {
       instance = WeakReference(this@WorkoutLiveActivityModule)
@@ -55,6 +56,42 @@ class WorkoutLiveActivityModule : Module() {
       Unit
     }
 
+    // Water bottle: save today's water and show / refresh the pinned notification. Glasses
+    // logged from it that the app hasn't read yet are added on top, so it never goes back.
+    AsyncFunction("waterSync") { json: String ->
+      val ctx = context ?: return@AsyncFunction "unsupported"
+      val o = JSONObject(json)
+      val s = WaterState(
+        o.getString("date"),
+        o.optInt("ml"),
+        o.optInt("goalMl", 3000).coerceAtLeast(1),
+        o.optInt("glassMl", 250),
+      )
+      s.ml += WaterStore.pendingMl(ctx, s.date)
+      WaterStore.save(ctx, s)
+      val times = o.optJSONArray("remindAt")
+      WaterStore.setTimes(ctx, (0 until (times?.length() ?: 0)).map { times!!.getLong(it) })
+      WaterAlarms.scheduleNext(ctx)
+      if (!WorkoutLiveNotifier.canPost(ctx)) return@AsyncFunction "disabled"
+      WaterNotifier.show(ctx, alert = false)
+      "ok"
+    }
+
+    /** Glasses logged from the notification since the last call: [{ date, ml }]. */
+    Function("waterTakeDrinks") {
+      val ctx = context ?: return@Function "[]"
+      WaterStore.takeDrinks(ctx)
+    }
+
+    AsyncFunction("waterEnd") {
+      context?.let { ctx ->
+        WaterStore.clear(ctx)
+        WaterAlarms.cancel(ctx)
+        WaterNotifier.cancel(ctx)
+      }
+      Unit
+    }
+
     // Share card → Pictures/Fitsera, without a photos permission (see GallerySaver).
     AsyncFunction("saveImageToGallery") { path: String ->
       val ctx = context ?: throw IllegalStateException("App not ready")
@@ -64,6 +101,14 @@ class WorkoutLiveActivityModule : Module() {
 
   companion object {
     private var instance: WeakReference<WorkoutLiveActivityModule>? = null
+
+    fun emitWater() {
+      try {
+        instance?.get()?.sendEvent("onWater", mapOf<String, Any?>())
+      } catch (e: Exception) {
+        // App not running: it reads the glasses when it opens.
+      }
+    }
 
     fun emitChange() {
       try {

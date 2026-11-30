@@ -12,6 +12,7 @@ struct WorkoutLiveBundle: WidgetBundle {
   var body: some Widget {
     WorkoutLiveActivityWidget()
     CardioLiveActivityWidget()
+    WaterLiveActivityWidget()
   }
 }
 
@@ -260,6 +261,133 @@ struct CardioLiveActivityWidget: Widget {
           .frame(maxWidth: 48)
       } minimal: {
         Image(systemName: cardioSymbol(s.kind)).foregroundColor(lime)
+      }
+    }
+  }
+}
+
+// MARK: - Water bottle
+
+private let water = Color(red: 0.231, green: 0.643, blue: 1.0) // #3BA4FF
+private let waterDeep = Color(red: 0.145, green: 0.388, blue: 0.922) // #2563EB
+
+/// 1250 → "1.25", 3000 → "3", 2500 → "2.5"
+private func litres(_ ml: Int) -> String {
+  var s = String(format: "%.2f", Double(ml) / 1000)
+  while s.hasSuffix("0") { s.removeLast() }
+  if s.hasSuffix(".") { s.removeLast() }
+  return s
+}
+
+/// A bottle lying on its side: glass body, cap on the right, water filling from the left.
+struct WaterBottle: View {
+  let fraction: Double
+  var height: CGFloat = 34
+
+  var body: some View {
+    let f = min(max(fraction, 0), 1)
+    HStack(spacing: 0) {
+      GeometryReader { geo in
+        let r = height / 2.6
+        ZStack(alignment: .leading) {
+          RoundedRectangle(cornerRadius: r).fill(Color.white.opacity(0.10))
+          RoundedRectangle(cornerRadius: r)
+            .fill(LinearGradient(colors: [water, waterDeep], startPoint: .top, endPoint: .bottom))
+            .frame(width: max(f > 0 ? r * 2 : 0, geo.size.width * f))
+          // Measuring marks, like a real bottle.
+          HStack(spacing: 0) {
+            ForEach(1..<4) { _ in
+              Spacer()
+              Rectangle().fill(Color.white.opacity(0.28)).frame(width: 1.5, height: height * 0.36)
+            }
+            Spacer()
+          }
+          RoundedRectangle(cornerRadius: r).stroke(Color.white.opacity(0.55), lineWidth: 2)
+        }
+      }
+      .frame(height: height)
+      // Neck and cap.
+      RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.55)).frame(width: 7, height: height * 0.5)
+      RoundedRectangle(cornerRadius: 3).fill(lime).frame(width: 9, height: height * 0.62)
+    }
+    .accessibilityLabel("Water bottle \(Int(f * 100)) percent full")
+  }
+}
+
+struct WaterDrinkButton: View {
+  let glassMl: Int
+  var body: some View {
+    if #available(iOS 17.0, *) {
+      Button(intent: WaterDrinkIntent()) {
+        HStack(spacing: 5) {
+          Image(systemName: "drop.fill").font(.system(size: 13, weight: .bold))
+          Text("Drink \(glassMl) ml").font(.system(size: 14, weight: .bold))
+        }
+        .foregroundColor(ink)
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .background(Capsule().fill(lime))
+      }
+      .buttonStyle(.plain)
+    } else {
+      Text("Open Fitsera to log").font(.caption).foregroundColor(muted)
+    }
+  }
+}
+
+struct WaterLockScreenView: View {
+  let state: WaterActivityAttributes.ContentState
+  var body: some View {
+    let fraction = Double(state.ml) / Double(max(state.goalMl, 1))
+    let done = state.ml >= state.goalMl
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(alignment: .center) {
+        Image(systemName: "drop.fill").foregroundColor(water)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(done ? "Water goal reached" : "Time to hydrate").font(.headline).foregroundColor(.white)
+          Text("\(litres(state.ml)) of \(litres(state.goalMl)) L today")
+            .font(.caption.monospacedDigit()).foregroundColor(muted)
+        }
+        Spacer(minLength: 8)
+        WaterDrinkButton(glassMl: state.glassMl)
+      }
+      WaterBottle(fraction: fraction)
+    }
+    .padding(16)
+  }
+}
+
+struct WaterLiveActivityWidget: Widget {
+  var body: some WidgetConfiguration {
+    ActivityConfiguration(for: WaterActivityAttributes.self) { context in
+      WaterLockScreenView(state: context.state)
+        .activityBackgroundTint(ink)
+        .activitySystemActionForegroundColor(.white)
+    } dynamicIsland: { context in
+      let s = context.state
+      let fraction = Double(s.ml) / Double(max(s.goalMl, 1))
+      return DynamicIsland {
+        DynamicIslandExpandedRegion(.leading) {
+          Label("Water", systemImage: "drop.fill")
+            .font(.headline).foregroundColor(.white).padding(.leading, 4)
+        }
+        DynamicIslandExpandedRegion(.trailing) {
+          Text("\(litres(s.ml)) / \(litres(s.goalMl)) L")
+            .font(.subheadline.monospacedDigit()).foregroundColor(lime).padding(.trailing, 4)
+        }
+        DynamicIslandExpandedRegion(.bottom) {
+          HStack(spacing: 10) {
+            WaterBottle(fraction: fraction, height: 28)
+            WaterDrinkButton(glassMl: s.glassMl)
+          }
+          .padding(.horizontal, 4)
+        }
+      } compactLeading: {
+        Image(systemName: "drop.fill").foregroundColor(water)
+      } compactTrailing: {
+        Text("\(litres(s.ml))L").font(.caption.monospacedDigit()).foregroundColor(.white)
+      } minimal: {
+        Image(systemName: "drop.fill").foregroundColor(water)
       }
     }
   }

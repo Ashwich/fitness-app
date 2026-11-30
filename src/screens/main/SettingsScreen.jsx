@@ -21,6 +21,7 @@ import { getStepsGoal } from '../../services/healthService';
 import { STORE_NAME } from '../../services/healthStore';
 import { TimeSheet, timeLabel } from '../../components/ui/DateField';
 import { getWaterGoal } from '../../services/waterIntakeService';
+import { syncWaterLive, waterLiveSupported } from '../../services/waterLive';
 import {
   getReminderPrefs,
   hasPermission,
@@ -200,6 +201,26 @@ export default function SettingsScreen({ navigation }) {
                         await updateReminderPrefs({ waterEveryHours: h });
                       }}
                       options={WATER_INTERVALS.map((h) => ({ value: h, label: `${h}h` }))}
+                    />
+                  }
+                />
+              ) : null}
+              {waterLiveSupported() ? (
+                <ListRow
+                  title="Water bottle"
+                  subtitle={
+                    Platform.OS === 'ios'
+                      ? 'On your lock screen with a Drink button'
+                      : 'Pinned in notifications with a Drink button'
+                  }
+                  right={
+                    <Switch
+                      value={rem.waterBottle !== false}
+                      onChange={async (v) => {
+                        await toggleReminder('waterBottle', v);
+                        syncWaterLive();
+                      }}
+                      label="Water bottle"
                     />
                   }
                 />

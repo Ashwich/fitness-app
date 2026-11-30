@@ -31,6 +31,7 @@ import {
   stopStepTracking,
 } from '../../services/healthService';
 import { getWaterGoal, getWaterIntakeForDate } from '../../services/waterIntakeService';
+import { onWaterLiveChange } from '../../services/waterLive';
 import { getActivityMap, markDayActive } from '../../services/activityCalendarService';
 import { toLocalISODate } from '../../utils/date';
 import {
@@ -206,6 +207,8 @@ export default function TodayScreen({ navigation }) {
 
   const loadRef = useRef(load);
   loadRef.current = load;
+  // Glasses logged from the water notification / lock screen.
+  useEffect(() => onWaterLiveChange(() => loadRef.current()), []);
   useEffect(() => {
     initializeHealthKit().then((ok) => {
       if (!ok) startStepTracking();

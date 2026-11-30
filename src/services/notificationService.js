@@ -54,6 +54,8 @@ const DEFAULT_PREFS = {
   enabled: true, // master switch
   water: true,
   waterEveryHours: 3,
+  // Water bottle with a "Drink" button outside the app (see waterLive.js).
+  waterBottle: true,
   meals: true,
   workout: true,
   workoutHour: 18,
@@ -230,18 +232,56 @@ async function todayStatus() {
   return { meals, waterDone };
 }
 
+// "Drink" button on iPhone water reminders: logs a glass without opening the app (handled
+// natively in modules/workout-live-activity/ios/WaterReminderAction.swift).
+const WATER_CATEGORY = 'fitsera-water';
+const WATER_DRINK_ACTION = 'fitsera.water.drink';
+
+const bottleOn = (prefs) => {
+  if (prefs.waterBottle === false) return false;
+  try {
+    return require('./waterLive').waterLiveSupported();
+  } catch {
+    return false;
+  }
+};
+
+/** Water reminder times (ms) for the next few days: every few hours from 9:00 to 19:00. */
+export function waterReminderTimes(prefs, waterDoneToday = false) {
+  const out = [];
+  const now = Date.now() + 60 * 1000;
+  const every = Math.max(2, Number(prefs.waterEveryHours) || 3);
+  for (let day = 0; day < DAYS_AHEAD; day++) {
+    if (day === 0 && waterDoneToday) continue;
+    for (let h = 9; h <= 19; h += every) {
+      const when = dayAt(day, h, 0);
+      if (when.getTime() > now) out.push(when.getTime());
+    }
+  }
+  return out;
+}
+
 function plan(prefs, status) {
   const out = [];
   const now = Date.now() + 60 * 1000;
+  // Android with the water bottle: it pops up itself at these times, so no extra reminder.
+  const nativeWater = Platform.OS === 'android' && bottleOn(prefs);
+  const drinkButton = Platform.OS === 'ios' && bottleOn(prefs);
   for (let day = 0; day < DAYS_AHEAD; day++) {
-    if (prefs.water && !(day === 0 && status.waterDone)) {
+    if (prefs.water && !nativeWater && !(day === 0 && status.waterDone)) {
       const every = Math.max(2, Number(prefs.waterEveryHours) || 3);
       for (let h = 9; h <= 19; h += every) {
         const when = dayAt(day, h, 0);
         if (when.getTime() <= now) continue;
         out.push({
           identifier: `${ID_PREFIX}water-${day}-${h}`,
-          content: { title: 'Time for some water 💧', body: 'A glass now keeps you on track for your daily goal.' },
+          content: {
+            title: 'Time for some water 💧',
+            body: drinkButton
+              ? 'Hold or swipe down and tap Drink to log a glass.'
+              : 'A glass now keeps you on track for your daily goal.',
+            ...(drinkButton ? { categoryIdentifier: WATER_CATEGORY } : {}),
+          },
           trigger: at(when),
         });
       }
@@ -289,6 +329,11 @@ export async function syncReminders({ prompt = false } = {}) {
     await cancelOurs();
     if (!granted || !prefs.enabled) return { granted, scheduled: 0 };
     if (prompt) askForPopupsOnce();
+    if (Platform.OS === 'ios' && bottleOn(prefs)) {
+      await N.setNotificationCategoryAsync(WATER_CATEGORY, [
+        { identifier: WATER_DRINK_ACTION, buttonTitle: 'Drink 250 ml 💧', options: { opensAppToForeground: false } },
+      ]).catch(() => {});
+    }
     const items = plan(prefs, await todayStatus());
     // Other features' alarms are planned here too (re-planning cancels everything first).
     try {
@@ -302,6 +347,12 @@ export async function syncReminders({ prompt = false } = {}) {
         content: { ...item.content, sound: 'default' },
         trigger: item.trigger,
       });
+    }
+    // Android: the water bottle's own reminder times follow the same settings.
+    try {
+      require('./waterLive').syncWaterLive();
+    } catch {
+      // Older build without the bottle.
     }
     return { granted, scheduled: items.length };
   } catch (e) {

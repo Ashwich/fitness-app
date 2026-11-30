@@ -3,8 +3,62 @@ import ExpoModulesCore
 import Foundation
 
 public class WorkoutLiveActivityModule: Module {
+  /// The running module, to tell the app about glasses logged from a notification.
+  static weak var current: WorkoutLiveActivityModule?
+
+  static func emitWater() {
+    current?.sendEvent("onWater", [:])
+  }
+
   public func definition() -> ModuleDefinition {
     Name("WorkoutLiveActivity")
+
+    Events("onWater")
+
+    OnCreate {
+      WorkoutLiveActivityModule.current = self
+    }
+
+    // MARK: Water bottle (Live Activity + "Drink" on reminders)
+
+    /// Save today's water and show / refresh the bottle. Glasses logged outside the app that
+    /// it hasn't read yet are added on top, so the bottle never goes backwards.
+    AsyncFunction("waterSync") { (json: String) async -> String in
+      guard let data = json.data(using: .utf8),
+            var state = try? JSONDecoder().decode(WaterState.self, from: data) else {
+        return "invalid"
+      }
+      state.ml += WaterStore.pendingMl(on: state.date)
+      WaterStore.save(state)
+      guard #available(iOS 16.2, *) else { return "unsupported" }
+      guard ActivityAuthorizationInfo().areActivitiesEnabled else { return "disabled" }
+      let content = ActivityContent(state: state.contentState(), staleDate: nil)
+      let running = Activity<WaterActivityAttributes>.activities
+      if running.isEmpty {
+        do {
+          _ = try Activity.request(attributes: WaterActivityAttributes(startedAt: Date()), content: content, pushType: nil)
+        } catch {
+          return "error: \(error.localizedDescription)"
+        }
+      } else {
+        for activity in running { await activity.update(content) }
+      }
+      return "ok"
+    }
+
+    /// Glasses logged from the lock screen / a reminder since the last call: [{ date, ml }].
+    Function("waterTakeDrinks") { () -> String in
+      WaterStore.takeDrinksJSON()
+    }
+
+    AsyncFunction("waterEnd") { () async in
+      WaterStore.clear()
+      if #available(iOS 16.2, *) {
+        for activity in Activity<WaterActivityAttributes>.activities {
+          await activity.end(nil, dismissalPolicy: .immediate)
+        }
+      }
+    }
 
     Function("isSupported") { () -> Bool in
       if #available(iOS 16.2, *) {

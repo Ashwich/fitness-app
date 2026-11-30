@@ -30,6 +30,7 @@ export const getWaterGoal = async () => {
 export const setWaterGoal = async (goalInLiters) => {
   try {
     await AsyncStorage.setItem(WATER_GOAL_KEY, goalInLiters.toString());
+    refreshBottle();
     try {
       const { upsertPreferences } = require('../api/services/profileService');
       await upsertPreferences({ waterGoalMl: Math.round(Number(goalInLiters) * 1000) });
@@ -54,12 +55,30 @@ export const addWaterIntake = async (amountInLiters) => {
     waterData[today] += amountInLiters;
     await AsyncStorage.setItem(WATER_DATA_KEY, JSON.stringify(waterData));
     remindersChanged(); // goal met → no more water reminders today
+    refreshBottle();
 
     return waterData[today];
   } catch (error) {
     console.error('Error adding water intake:', error);
     throw error;
   }
+};
+
+/** The bottle outside the app (notification / lock screen) follows every change. */
+function refreshBottle() {
+  try {
+    require('./waterLive').syncWaterLive();
+  } catch {
+    // Older build without the bottle.
+  }
+}
+
+/** Add litres to a given 'YYYY-MM-DD' (glasses logged from the notification / lock screen). */
+export const addWaterForDate = async (iso, amountInLiters) => {
+  const waterData = JSON.parse((await AsyncStorage.getItem(WATER_DATA_KEY).catch(() => null)) || '{}');
+  waterData[iso] = Math.max(0, (waterData[iso] || 0) + amountInLiters);
+  await AsyncStorage.setItem(WATER_DATA_KEY, JSON.stringify(waterData));
+  return waterData[iso];
 };
 
 export const getTodayWaterIntake = async () => {

@@ -10,12 +10,14 @@ Pod::Spec.new do |s|
   s.license        = package['license']
   s.author         = package['author']
   s.homepage       = package['homepage']
-  s.platforms      = { :ios => '15.1' }
+  s.platforms      = { :ios => '16.4' }
   s.swift_version  = '5.9'
   s.source         = { git: '' }
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'
+  # "Drink" on water reminders hooks into expo-notifications' notification delegate.
+  s.dependency 'ExpoNotifications'
 
   s.source_files = "**/*.{h,m,swift}"
   s.pod_target_xcconfig = {

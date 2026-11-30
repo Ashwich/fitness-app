@@ -27,6 +27,7 @@ import {
   setupWaterReminders,
 } from '../../services/waterIntakeService';
 import { markDayActive, todayISO } from '../../services/activityCalendarService';
+import { onWaterLiveChange } from '../../services/waterLive';
 import { getReminderPrefs, updateReminderPrefs, WATER_INTERVALS } from '../../services/notificationService';
 import { lastSevenDayLetters } from '../../utils/profileTargets';
 
@@ -64,6 +65,8 @@ export default function HydrationScreen({ navigation }) {
   );
 
   useEffect(() => () => clearTimeout(goalTimer.current), []);
+  // Glasses logged from the water notification / lock screen.
+  useEffect(() => onWaterLiveChange(load), [load]);
 
   const add = async (l) => {
     const total = await addWaterIntake(l);
