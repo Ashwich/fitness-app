@@ -18,10 +18,20 @@ class WorkoutLiveActivityModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("WorkoutLiveActivity")
 
-    Events("onChange", "onWater")
+    Events("onChange", "onWater", "onCardio")
 
     OnCreate {
       instance = WeakReference(this@WorkoutLiveActivityModule)
+    }
+
+    // A tap on the walk / run notification (or its Finish) while the app was already open.
+    OnNewIntent { intent ->
+      val what = intent.getStringExtra(CardioNotifier.EXTRA_OPEN)
+      if (!what.isNullOrEmpty()) {
+        intent.removeExtra(CardioNotifier.EXTRA_OPEN)
+        context?.let { CardioStore.setAction(it, what) }
+        emitCardio()
+      }
     }
 
     Function("isSupported") {
@@ -56,24 +66,26 @@ class WorkoutLiveActivityModule : Module() {
       Unit
     }
 
-    // Water bottle: save today's water and show / refresh the pinned notification. Glasses
-    // logged from it that the app hasn't read yet are added on top, so it never goes back.
+    // Water: save today's water, the drink sizes and the reminder times. Nothing is shown
+    // here (the card only pops up when a reminder is due); a card already on screen is
+    // redrawn with the new numbers. Drinks logged from it that the app hasn't read yet are
+    // added on top, so it never goes back.
     AsyncFunction("waterSync") { json: String ->
       val ctx = context ?: return@AsyncFunction "unsupported"
       val o = JSONObject(json)
-      val s = WaterState(
-        o.getString("date"),
-        o.optInt("ml"),
-        o.optInt("goalMl", 3000).coerceAtLeast(1),
-        o.optInt("glassMl", 250),
-      )
+      val s = WaterState.from(o)
       s.ml += WaterStore.pendingMl(ctx, s.date)
       WaterStore.save(ctx, s)
       val times = o.optJSONArray("remindAt")
       WaterStore.setTimes(ctx, (0 until (times?.length() ?: 0)).map { times!!.getLong(it) })
       WaterAlarms.scheduleNext(ctx)
       if (!WorkoutLiveNotifier.canPost(ctx)) return@AsyncFunction "disabled"
-      WaterNotifier.show(ctx, alert = false)
+      if (s.goalReached) {
+        WaterNotifier.cancel(ctx)
+        if (CardioStore.load(ctx)?.waterDue == true) CardioNotifier.waterDone(ctx)
+      } else if (WaterNotifier.isShowing(ctx)) {
+        WaterNotifier.show(ctx, alert = false)
+      }
       "ok"
     }
 
@@ -92,6 +104,50 @@ class WorkoutLiveActivityModule : Module() {
       Unit
     }
 
+    // Walk / run notification (same calls as the iPhone Live Activity).
+    // json: { kind, timerStart, elapsedSec, steps, km, kcal, paused }
+    AsyncFunction("cardioStart") { json: String ->
+      val ctx = context ?: return@AsyncFunction "unsupported"
+      CardioStore.takeAction(ctx)
+      CardioStore.save(ctx, CardioState.parse(json) ?: return@AsyncFunction "invalid")
+      if (!WorkoutLiveNotifier.canPost(ctx)) return@AsyncFunction "disabled"
+      WaterNotifier.cancel(ctx)
+      CardioNotifier.show(ctx)
+      "ok"
+    }
+
+    AsyncFunction("cardioUpdate") { json: String ->
+      val ctx = context ?: return@AsyncFunction "unsupported"
+      CardioStore.update(ctx, json) ?: return@AsyncFunction "invalid"
+      if (!WorkoutLiveNotifier.canPost(ctx)) return@AsyncFunction "disabled"
+      CardioNotifier.show(ctx)
+      "ok"
+    }
+
+    AsyncFunction("cardioEnd") {
+      context?.let { ctx ->
+        CardioStore.clear(ctx)
+        CardioNotifier.cancel(ctx)
+      }
+      Unit
+    }
+
+    /**
+     * A button pressed on the walk / run notification that the app hasn't handled yet:
+     * "pause" | "resume" | "open" | "finish" | "". Also catches the app being started by a
+     * tap on it.
+     */
+    Function("cardioTakeAction") {
+      val ctx = context ?: return@Function ""
+      val launch = appContext.currentActivity?.intent
+      val opened = launch?.getStringExtra(CardioNotifier.EXTRA_OPEN)
+      if (!opened.isNullOrEmpty()) {
+        launch?.removeExtra(CardioNotifier.EXTRA_OPEN)
+        CardioStore.setAction(ctx, opened)
+      }
+      CardioStore.takeAction(ctx)
+    }
+
     // Share card → Pictures/Fitsera, without a photos permission (see GallerySaver).
     AsyncFunction("saveImageToGallery") { path: String ->
       val ctx = context ?: throw IllegalStateException("App not ready")
@@ -101,6 +157,14 @@ class WorkoutLiveActivityModule : Module() {
 
   companion object {
     private var instance: WeakReference<WorkoutLiveActivityModule>? = null
+
+    fun emitCardio() {
+      try {
+        instance?.get()?.sendEvent("onCardio", mapOf<String, Any?>())
+      } catch (e: Exception) {
+        // App not running: it reads the button press when it opens.
+      }
+    }
 
     fun emitWater() {
       try {

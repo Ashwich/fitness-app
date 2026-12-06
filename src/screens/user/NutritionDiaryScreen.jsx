@@ -168,10 +168,14 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
     getMyFoods().then(setMyFoods).catch(() => {});
   }, [showFoodModal]);
 
+  // "Add your own food" opens the macro form as soon as its placeholder food is chosen.
+  const pendingMacroForm = useRef(null);
+
   // Other versions of the chosen food: normal / protein roti, and versions they saved.
   useEffect(() => {
-    setMacroForm(null);
-    if (!selectedFood) {
+    setMacroForm(pendingMacroForm.current);
+    pendingMacroForm.current = null;
+    if (!selectedFood || selectedFood.source === 'new') {
       setVariants([]);
       return;
     }
@@ -220,14 +224,50 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
     });
   };
 
+  // Not in our foods or the online database: they type its macros once, then log it.
+  const addOwnFood = (name) => {
+    const clean = String(name || '').trim();
+    const title = clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : '';
+    pendingMacroForm.current = {
+      name: title,
+      servingLabel: '1 serving',
+      servingGrams: '100',
+      calories: '',
+      protein: '',
+      carbs: '',
+      fat: '',
+    };
+    setSearchQuery('');
+    setSearchResults([]);
+    setSelectedFood({
+      id: 'new_food',
+      name: title || 'New food',
+      source: 'new',
+      calories: 0,
+      protein: 0,
+      carbs: 0,
+      fat: 0,
+      serving: { label: '1 serving', grams: 100 },
+    });
+  };
+
   const saveMacroForm = async () => {
     const f = macroForm;
     if (!f) return;
+    const isNew = selectedFood?.source === 'new';
+    if (isNew && !String(f.name || '').trim()) {
+      Alert.alert('Name your food', 'Give it a name so you can find it next time.');
+      return;
+    }
     if (!(parseFloat(f.servingGrams) > 0) || !(parseFloat(f.calories) >= 0)) {
       Alert.alert('Check the numbers', 'Enter the serving weight in grams and the calories in one serving.');
       return;
     }
-    const base = isRoti(selectedFood) && ROTI_BASE ? ROTI_BASE.name : selectedFood?.basedOn || selectedFood?.name;
+    const base = isNew
+      ? null
+      : isRoti(selectedFood) && ROTI_BASE
+        ? ROTI_BASE.name
+        : selectedFood?.basedOn || selectedFood?.name;
     const saved = await saveMyFood({
       ...f,
       id: selectedFood?.source === 'mine' ? selectedFood.id : undefined,
@@ -1119,14 +1159,40 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
                 </View>
               )}
 
-              {!searching && searchQuery.length >= 2 && searchResults.length === 0 && (
+              {!searching && searchQuery.trim().length >= 2 && searchResults.length === 0 && (
                 <View style={styles.noResults}>
                   <Ionicons name="search-outline" size={48} color={colors.label3} style={styles.noResultsIcon} />
-                  <Text style={styles.noResultsText}>No foods found</Text>
+                  <Text style={styles.noResultsText}>Sorry, we couldn't find "{searchQuery.trim()}"</Text>
                   <Text style={styles.noResultsSubtext}>
-                    Try searching with a different term (e.g., "chicken breast", "apple", "rice")
+                    It isn't in our food list yet. Add it as your own food with its calories and macros, so your meal
+                    still gets logged.
                   </Text>
+                  <TouchableOpacity
+                    style={[styles.addButton, styles.addOwnButton]}
+                    onPress={() => addOwnFood(searchQuery)}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons name="add-circle" size={20} color={colors.onAccent} />
+                    <Text style={styles.addButtonText} numberOfLines={1}>
+                      Add "{searchQuery.trim()}" as my food
+                    </Text>
+                  </TouchableOpacity>
                 </View>
+              )}
+
+              {/* Always a way out when the right food isn't listed. */}
+              {!searching && searchQuery.trim().length >= 2 && searchResults.length > 0 && (
+                <TouchableOpacity style={styles.addOwnRow} onPress={() => addOwnFood(searchQuery)} accessibilityRole="button">
+                  <Ionicons name="create-outline" size={18} color={colors.accent} />
+                  <Text style={styles.addOwnText}>Not the right one? Add "{searchQuery.trim()}" as your own food</Text>
+                </TouchableOpacity>
+              )}
+
+              {searchQuery.trim().length < 2 && (
+                <TouchableOpacity style={styles.addOwnRow} onPress={() => addOwnFood('')} accessibilityRole="button">
+                  <Ionicons name="create-outline" size={18} color={colors.accent} />
+                  <Text style={styles.addOwnText}>Create your own food</Text>
+                </TouchableOpacity>
               )}
             </ScrollView>
           </KeyboardAvoidingView>
@@ -1217,9 +1283,13 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
 
               {macroForm ? (
                 <View style={styles.macroCard}>
-                  <Text style={styles.macroTitle}>Your own macros</Text>
+                  <Text style={styles.macroTitle}>
+                    {selectedFood.source === 'new' ? 'Add your own food' : 'Your own macros'}
+                  </Text>
                   <Text style={styles.macroHint}>
-                    Copy them from your pack or recipe. It's saved under My foods, so next time it's one tap.
+                    {selectedFood.source === 'new'
+                      ? "Copy the numbers from the pack or recipe, or your best guess. It's saved under My foods, so next time it's one tap."
+                      : "Copy them from your pack or recipe. It's saved under My foods, so next time it's one tap."}
                   </Text>
                   <Text style={styles.amountLabel}>Name</Text>
                   <TextInput
@@ -1273,7 +1343,14 @@ const NutritionDiaryScreen = ({ navigation, route }) => {
                     ))}
                   </View>
                   <View style={styles.macroActions}>
-                    <TouchableOpacity style={styles.macroCancel} onPress={() => setMacroForm(null)}>
+                    <TouchableOpacity
+                      style={styles.macroCancel}
+                      onPress={() => {
+                        setMacroForm(null);
+                        // A brand-new food has nothing to fall back to: back to the search.
+                        if (selectedFood.source === 'new') setSelectedFood(null);
+                      }}
+                    >
                       <Text style={styles.macroCancelText}>Cancel</Text>
                     </TouchableOpacity>
                     <TouchableOpacity style={[styles.addButton, styles.macroSave]} onPress={saveMacroForm}>
@@ -2153,6 +2230,23 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILY,
     fontSize: 14,
     color: colors.label2,
+  },
+  addOwnButton: {
+    marginTop: 16,
+    alignSelf: 'stretch',
+  },
+  addOwnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 14,
+    paddingHorizontal: 4,
+  },
+  addOwnText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.accent,
   },
   noResults: {
     padding: 40,

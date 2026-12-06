@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   Button,
   Card,
+  Field,
   Icon,
   ListCard,
   ListRow,
@@ -15,6 +16,7 @@ import {
   TopBar,
   Txt,
   WeekBars,
+  useKeyboardPad,
 } from '../../components/ui';
 import { colors, radii } from '../../theme/opengym';
 import {
@@ -27,7 +29,7 @@ import {
   setupWaterReminders,
 } from '../../services/waterIntakeService';
 import { markDayActive, todayISO } from '../../services/activityCalendarService';
-import { onWaterLiveChange } from '../../services/waterLive';
+import { GLASS_SIZES, drinkSizes, onWaterLiveChange } from '../../services/waterLive';
 import { getReminderPrefs, updateReminderPrefs, WATER_INTERVALS } from '../../services/notificationService';
 import { lastSevenDayLetters } from '../../utils/profileTargets';
 
@@ -40,7 +42,10 @@ export default function HydrationScreen({ navigation }) {
   const [reminders, setReminders] = useState(false);
   const [every, setEvery] = useState(3);
   const [log, setLog] = useState([]);
+  const [glassMl, setGlassMl] = useState(250);
+  const [customOpen, setCustomOpen] = useState(false);
   const goalTimer = useRef(null);
+  const glassTimer = useRef(null);
 
   const load = useCallback(async () => {
     const [l, g, w, r] = await Promise.all([
@@ -50,7 +55,10 @@ export default function HydrationScreen({ navigation }) {
       areRemindersEnabled().catch(() => false),
     ]);
     getReminderPrefs()
-      .then((p) => setEvery(Number(p.waterEveryHours) || 3))
+      .then((p) => {
+        setEvery(Number(p.waterEveryHours) || 3);
+        setGlassMl(drinkSizes(p).glassMl);
+      })
       .catch(() => {});
     setLitres(l || 0);
     setGoal(g || 3);
@@ -64,7 +72,13 @@ export default function HydrationScreen({ navigation }) {
     }, [load]),
   );
 
-  useEffect(() => () => clearTimeout(goalTimer.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(goalTimer.current);
+      clearTimeout(glassTimer.current);
+    },
+    [],
+  );
   // Glasses logged from the water notification / lock screen.
   useEffect(() => onWaterLiveChange(load), [load]);
 
@@ -103,6 +117,14 @@ export default function HydrationScreen({ navigation }) {
     } catch {
       setReminders(!on);
     }
+  };
+
+  // Their usual glass: the first Drink button on reminders and the first quick add here.
+  const changeGlass = (delta) => {
+    const next = Math.min(GLASS_SIZES.max, Math.max(GLASS_SIZES.min, glassMl + delta));
+    setGlassMl(next);
+    clearTimeout(glassTimer.current);
+    glassTimer.current = setTimeout(() => updateReminderPrefs({ waterGlassMl: next }).catch(() => {}), 600);
   };
 
   const changeEvery = async (h) => {
@@ -154,25 +176,35 @@ export default function HydrationScreen({ navigation }) {
 
       <View style={styles.quick} accessibilityLabel="Quick add">
         {[
-          [0.25, '250 ml'],
-          [0.5, '500 ml'],
-          [1, '1 L'],
-        ].map(([l, label], i) => {
+          [drinkSizes({ waterGlassMl: glassMl }).glassMl, null],
+          [drinkSizes({ waterGlassMl: glassMl }).altMl, null],
+          [null, 'Custom'],
+        ].map(([ml, custom], i) => {
           const ink = i === 2;
+          const label = custom || (ml >= 1000 ? `${ml / 1000} L` : `${ml} ml`);
           return (
             <Pressable
-              key={label}
-              onPress={() => add(l)}
+              key={`${i}-${label}`}
+              onPress={() => (custom ? setCustomOpen(true) : add(ml / 1000))}
               accessibilityRole="button"
-              accessibilityLabel={`Add ${label}`}
+              accessibilityLabel={custom ? 'Add a custom amount' : `Add ${label}`}
               style={({ pressed }) => [styles.quickBtn, ink && { backgroundColor: colors.ink }, pressed && { opacity: 0.8 }]}
             >
-              <Icon name="plus" size={20} strokeWidth={2} color={ink ? colors.onInk : colors.label} />
+              <Icon name={custom ? 'edit' : 'plus'} size={20} strokeWidth={2} color={ink ? colors.onInk : colors.label} />
               <Txt style={[styles.quickLabel, ink && { color: colors.onInk }]}>{label}</Txt>
             </Pressable>
           );
         })}
       </View>
+
+      <CustomAmountSheet
+        visible={customOpen}
+        onClose={() => setCustomOpen(false)}
+        onAdd={(ml) => {
+          setCustomOpen(false);
+          add(ml / 1000);
+        }}
+      />
 
       <ListCard>
         <ListRow
@@ -193,6 +225,19 @@ export default function HydrationScreen({ navigation }) {
             }
           />
         ) : null}
+        <ListRow
+          title="My glass"
+          subtitle="First Drink button on reminders"
+          right={
+            <Stepper
+              label="glass size"
+              value={`${glassMl} ml`}
+              minWidth={72}
+              onDecrease={() => changeGlass(-GLASS_SIZES.step)}
+              onIncrease={() => changeGlass(GLASS_SIZES.step)}
+            />
+          }
+        />
         <ListRow
           title="Daily goal"
           subtitle="litres per day"
@@ -222,6 +267,65 @@ export default function HydrationScreen({ navigation }) {
   );
 }
 
+/** Type any amount: "300" (ml) or "0.75" (litres). */
+function CustomAmountSheet({ visible, onClose, onAdd }) {
+  // Android: keep the sheet (and what's typed) above the keyboard.
+  const kbPad = useKeyboardPad();
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (visible) {
+      setText('');
+      setError('');
+    }
+  }, [visible]);
+  const submit = () => {
+    const v = parseFloat(text.replace(',', '.'));
+    const ml = Math.round(v > 0 && v <= 5 ? v * 1000 : v);
+    if (!(ml >= 10 && ml <= 3000)) {
+      setError('Enter between 10 and 3000 ml');
+      return;
+    }
+    onAdd(ml);
+  };
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={{ flex: 1, paddingBottom: kbPad.pad }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        onLayout={kbPad.onLayout}
+      >
+        <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
+        <View style={styles.sheet}>
+          <Txt style={styles.sheetTitle}>How much did you drink?</Txt>
+          <Field
+            label="Amount (ml)"
+            value={text}
+            onChangeText={(t) => {
+              setText(t.replace(/[^0-9.,]/g, ''));
+              setError('');
+            }}
+            keyboardType="decimal-pad"
+            placeholder="300"
+            autoFocus
+            returnKeyType="done"
+            onSubmitEditing={submit}
+            error={error}
+          />
+          <View style={styles.chips}>
+            {[150, 200, 330, 750].map((ml) => (
+              <Pressable key={ml} onPress={() => onAdd(ml)} style={styles.chip} accessibilityRole="button">
+                <Txt style={styles.chipText}>{`${ml} ml`}</Txt>
+              </Pressable>
+            ))}
+          </View>
+          <Button title="Add" onPress={submit} />
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
 const styles = StyleSheet.create({
   undo: { height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: colors.surface, justifyContent: 'center' },
   undoText: { fontSize: 14, fontWeight: '600' },
@@ -242,6 +346,12 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   quickLabel: { fontSize: 15, fontWeight: '600' },
+  backdrop: { flex: 1, backgroundColor: colors.overlay },
+  sheet: { backgroundColor: colors.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 36, gap: 12 },
+  sheetTitle: { fontSize: 17, fontWeight: '600', textAlign: 'center' },
+  chips: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  chip: { paddingHorizontal: 14, height: 36, borderRadius: 18, backgroundColor: colors.surface, justifyContent: 'center' },
+  chipText: { fontSize: 14, fontWeight: '600' },
   weekHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
   weekTitle: { fontSize: 16, fontWeight: '600' },
   meta: { fontSize: 13, color: colors.label2 },

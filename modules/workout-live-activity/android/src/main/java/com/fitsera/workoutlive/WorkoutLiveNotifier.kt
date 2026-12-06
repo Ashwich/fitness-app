@@ -31,7 +31,7 @@ object WorkoutLiveNotifier {
 
   fun canPost(ctx: Context): Boolean = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
 
-  private fun ensureChannel(ctx: Context) {
+  fun ensureChannel(ctx: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     if (nm.getNotificationChannel(CHANNEL) != null) return

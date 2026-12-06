@@ -68,3 +68,65 @@ struct WorkoutAdjustWeightIntent: LiveActivityIntent {
     return .result()
   }
 }
+
+// MARK: - Walk / run (pause, resume, finish, water during the walk)
+
+@available(iOS 17.0, *)
+struct CardioPauseIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Pause"
+
+  init() {}
+
+  func perform() async throws -> some IntentResult {
+    await CardioLiveStore.setPaused(true)
+    return .result()
+  }
+}
+
+@available(iOS 17.0, *)
+struct CardioResumeIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Resume"
+
+  init() {}
+
+  func perform() async throws -> some IntentResult {
+    await CardioLiveStore.setPaused(false)
+    return .result()
+  }
+}
+
+/// Finish opens Fitsera on the walk screen, where saving it is confirmed.
+@available(iOS 17.0, *)
+struct CardioFinishIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Finish"
+  static var openAppWhenRun: Bool { true }
+
+  init() {}
+
+  func perform() async throws -> some IntentResult {
+    CardioLiveStore.addAction("finish")
+    return .result()
+  }
+}
+
+@available(iOS 17.0, *)
+struct CardioWaterIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Drink water"
+
+  @Parameter(title: "Millilitres")
+  var ml: Int
+
+  init() {}
+
+  init(ml: Int) {
+    self.ml = ml
+  }
+
+  func perform() async throws -> some IntentResult {
+    if let s = WaterStore.drink(ml: ml) {
+      await WaterStore.push(s)
+    }
+    await CardioLiveStore.waterDone()
+    return .result()
+  }
+}

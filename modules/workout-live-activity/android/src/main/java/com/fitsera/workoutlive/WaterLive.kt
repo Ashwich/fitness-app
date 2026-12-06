@@ -11,19 +11,35 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Today's water as the app last sent it (plus glasses logged from the notification since). */
-data class WaterState(var date: String, var ml: Int, var goalMl: Int, var glassMl: Int) {
+/**
+ * Today's water as the app last sent it (plus drinks logged from the notification since).
+ * glassMl = the person's usual glass, altMl = the second button (e.g. a bottle).
+ */
+data class WaterState(var date: String, var ml: Int, var goalMl: Int, var glassMl: Int, var altMl: Int) {
   fun toJson(): String =
-    JSONObject().put("date", date).put("ml", ml).put("goalMl", goalMl).put("glassMl", glassMl).toString()
+    JSONObject().put("date", date).put("ml", ml).put("goalMl", goalMl).put("glassMl", glassMl).put("altMl", altMl).toString()
 
   val goalReached: Boolean get() = ml >= goalMl
 
   companion object {
-    fun parse(s: String?): WaterState? = try {
-      val o = JSONObject(s ?: return null)
-      WaterState(o.getString("date"), o.optInt("ml"), o.optInt("goalMl", 3000).coerceAtLeast(1), o.optInt("glassMl", 250))
-    } catch (e: Exception) {
-      null
+    fun from(o: JSONObject): WaterState {
+      val glass = o.optInt("glassMl", 250).coerceIn(10, 3000)
+      return WaterState(
+        o.getString("date"),
+        o.optInt("ml"),
+        o.optInt("goalMl", 3000).coerceAtLeast(1),
+        glass,
+        o.optInt("altMl", if (glass < 500) 500 else 250).coerceIn(10, 3000),
+      )
+    }
+
+    fun parse(s: String?): WaterState? {
+      if (s == null) return null
+      return try {
+        from(JSONObject(s))
+      } catch (e: Exception) {
+        null
+      }
     }
   }
 }
@@ -84,10 +100,10 @@ object WaterStore {
     return s
   }
 
-  /** One glass: onto the bottle and into the queue for the app. */
-  fun drink(ctx: Context): WaterState? {
+  /** One drink (`ml`, or the usual glass): onto the bottle and into the queue for the app. */
+  fun drink(ctx: Context, ml: Int? = null): WaterState? {
     val s = load(ctx)
-    val glass = s?.glassMl ?: 250
+    val glass = (ml ?: s?.glassMl ?: 250).coerceIn(1, 3000)
     val list = drinks(ctx)
     list.put(JSONObject().put("date", today()).put("ml", glass))
     prefs(ctx).edit().putString(KEY_DRINKS, list.toString()).commit()

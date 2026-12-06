@@ -1,11 +1,11 @@
 import { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { Button, Card, ListCard, ListRow, Pill, Screen, Section, TopBar, Txt } from '../../components/ui';
+import { Button, Card, ListCard, ListRow, Pill, Screen, Section, Segmented, TopBar, Txt } from '../../components/ui';
 import HistoryCard from '../../components/charts/HistoryCard';
 import { WeightSheet, shortDate, show, unitOf } from '../../components/home/WeightCard';
 import { colors } from '../../theme/opengym';
-import { useUnits } from '../../services/unitsService';
+import { setUnits, useUnits } from '../../services/unitsService';
 import { getWeightLog } from '../../api/services/weightService';
 import { toLocalISODate } from '../../utils/date';
 import { fetchProfile } from '../../api/services/profileService';
@@ -124,7 +124,26 @@ export default function WeightScreen({ navigation }) {
   const recent = [...log].reverse().slice(0, 30);
 
   return (
-    <Screen header={<TopBar onBack={() => navigation.goBack()} title="Weight" />}>
+    <Screen
+      header={
+        <TopBar
+          onBack={() => navigation.goBack()}
+          title="Weight"
+          right={
+            <Segmented
+              size="sm"
+              inset
+              value={u}
+              onChange={(x) => setUnits(x === 'lb' ? 'imperial' : 'metric')}
+              options={[
+                { value: 'kg', label: 'kg' },
+                { value: 'lb', label: 'lbs' },
+              ]}
+            />
+          }
+        />
+      }
+    >
       <View style={styles.hero}>
         <Txt style={styles.caption}>{latest ? `Latest · ${shortDate(latest.date)}` : 'No weight logged yet'}</Txt>
         <View style={styles.heroRow}>

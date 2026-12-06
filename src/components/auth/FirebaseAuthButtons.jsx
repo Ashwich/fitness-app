@@ -1,15 +1,14 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useAuth } from '../../context/AuthContext';
 import {
   isFirebaseNativeReady,
-  sendPhoneOtp,
-  confirmPhoneOtp,
   signInWithGoogle,
   normalizePhoneToE164,
   formatFirebaseAuthError,
 } from '../../services/firebaseAuthService';
+import { sendPhoneCode } from '../../api/services/authService';
 import { getReadableError } from '../../utils/apiError';
 import { Button, ErrorBox, Heading, Screen, TopBar, Txt } from '../ui';
 import { colors, FONT_FAMILY } from '../../theme/opengym';
@@ -29,32 +28,42 @@ const isFullNumber = (t) => {
   return d.length === 10 || (d.length === 12 && d.startsWith('91'));
 };
 
+const RESEND_SEC = 30;
+
 /**
- * The whole sign-in flow: choose → phone → code. Phone OTP and Google on a native
- * build; phone-only dev login in Expo Go. One account per person: the server matches
- * the phone or email to an existing account before creating a new one.
+ * The whole sign-in flow: choose → phone → code. Phone: our server texts a code (MSG91)
+ * and checks it, so it works the same on Android, iPhone and Expo Go. Google: Firebase,
+ * on a native build. One account per person: the server matches the phone or email to an
+ * existing account before creating a new one.
  */
 export default function FirebaseAuthButtons({ onExit }) {
-  const { loginWithFirebase, loginWithDevPhone } = useAuth();
+  const { loginWithFirebase, loginWithPhoneCode } = useAuth();
   const [step, setStep] = useState('choose'); // choose | phone | code
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
-  const [confirmation, setConfirmation] = useState(null);
-  const [loading, setLoading] = useState(null); // 'google' | 'phone' | 'code'
+  const [codeLength, setCodeLength] = useState(6);
+  const [loading, setLoading] = useState(null); // 'google' | 'phone' | 'code' | 'resend'
   const [error, setError] = useState('');
+  const [wait, setWait] = useState(0); // seconds until "Resend code" works
 
   const firebaseReady = isFirebaseNativeReady();
-  const devLogin = !firebaseReady;
   const sendingRef = useRef(false);
+  const verifyingRef = useRef(false);
   const sendRef = useRef(null);
   const verifyRef = useRef(null);
+
+  useEffect(() => {
+    if (wait <= 0) return undefined;
+    const t = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
 
   const go = (next) => {
     setError('');
     setStep(next);
   };
 
-  const sendCode = async (typed) => {
+  const sendCode = async (typed, { resend = false } = {}) => {
     if (sendingRef.current) return;
     const e164 = normalizePhoneToE164(typeof typed === 'string' ? typed : phone);
     if (!e164) {
@@ -62,19 +71,18 @@ export default function FirebaseAuthButtons({ onExit }) {
       return;
     }
     sendingRef.current = true;
-    setLoading('phone');
+    setLoading(resend ? 'resend' : 'phone');
     setError('');
     try {
-      if (devLogin) {
-        const result = await loginWithDevPhone(e164);
-        if (!result.success) setError(result.error || 'Could not sign in with this number');
-        return;
-      }
-      setConfirmation(await sendPhoneOtp(e164));
+      const sent = await sendPhoneCode(e164, { resend });
+      setCodeLength(Number(sent?.length) || 6);
       setOtp('');
+      setWait(RESEND_SEC);
       setStep('code');
     } catch (err) {
-      setError(devLogin ? getReadableError(err) : formatFirebaseAuthError(err));
+      setError(getReadableError(err));
+      // Already sent one moments ago: the code screen is where to go.
+      if (err?.response?.data?.code === 'OTP_TOO_SOON' && !resend) setStep('code');
     } finally {
       sendingRef.current = false;
       setLoading(null);
@@ -83,16 +91,18 @@ export default function FirebaseAuthButtons({ onExit }) {
 
   const verify = async (typed) => {
     const code = typeof typed === 'string' ? typed : otp;
-    if (code.length < 6 || !confirmation) return;
+    if (code.length < codeLength || verifyingRef.current) return;
+    verifyingRef.current = true;
     setLoading('code');
     setError('');
     try {
-      const { idToken } = await confirmPhoneOtp(confirmation, code);
-      const result = await loginWithFirebase(idToken, { fromGoogle: false });
-      if (!result.success) setError(result.error || 'Could not sign in');
-    } catch (err) {
-      setError(formatFirebaseAuthError(err));
+      const result = await loginWithPhoneCode(normalizePhoneToE164(phone), code);
+      if (!result.success) {
+        setError(result.error || 'Could not sign in');
+        if (result.code === 'OTP_INVALID' || result.code === 'OTP_EXPIRED') setOtp('');
+      }
     } finally {
+      verifyingRef.current = false;
       setLoading(null);
     }
   };
@@ -149,10 +159,7 @@ export default function FirebaseAuthButtons({ onExit }) {
 
       {step === 'phone' ? (
         <>
-          <Heading
-            title="Your number"
-            subtitle={devLogin ? 'Dev login — no code needed.' : "We'll text you a code."}
-          />
+          <Heading title="Your number" subtitle="We'll text you a code." />
           <View style={styles.phoneField}>
             <Txt style={styles.prefix}>+91</Txt>
             <View style={styles.divider} />
@@ -177,7 +184,7 @@ export default function FirebaseAuthButtons({ onExit }) {
             />
           </View>
           <Button
-            title={devLogin ? 'Continue' : 'Send code'}
+            title="Send code"
             loading={loading === 'phone'}
             disabled={!isFullNumber(phone)}
             onPress={() => sendCode()}
@@ -187,26 +194,39 @@ export default function FirebaseAuthButtons({ onExit }) {
 
       {step === 'code' ? (
         <>
-          <Heading title="Enter the code" subtitle={`Sent to ${pretty(normalizePhoneToE164(phone))}`} />
+          <Heading title="Enter the code" subtitle={`Sent by SMS to ${pretty(normalizePhoneToE164(phone))}`} />
           <TextInput
             style={styles.codeInput}
-            placeholder="••••••"
+            placeholder={'•'.repeat(codeLength)}
             placeholderTextColor={colors.label4}
             keyboardType="number-pad"
             textContentType="oneTimeCode"
             autoComplete="sms-otp"
             value={otp}
-            maxLength={6}
+            maxLength={codeLength}
             autoFocus
             onChangeText={(t) => {
-              const c = t.replace(/\D/g, '');
+              const c = t.replace(/\D/g, '').slice(0, codeLength);
               setOtp(c);
-              if (c.length === 6 && !loading) setTimeout(() => verifyRef.current?.(c), 0);
+              if (c.length === codeLength && !loading) setTimeout(() => verifyRef.current?.(c), 0);
             }}
-            accessibilityLabel="6-digit code"
+            accessibilityLabel={`${codeLength}-digit code`}
           />
-          <Button title="Verify" loading={loading === 'code'} disabled={otp.length < 6} onPress={() => verify()} />
-          <Button title="Resend code" variant="ghost" height={44} disabled={!!loading} onPress={() => sendCode()} />
+          <Button
+            title="Verify"
+            loading={loading === 'code'}
+            disabled={otp.length < codeLength}
+            onPress={() => verify()}
+          />
+          <Button
+            title={wait > 0 ? `Resend code in ${wait} s` : 'Resend code'}
+            variant="ghost"
+            height={44}
+            loading={loading === 'resend'}
+            disabled={!!loading || wait > 0}
+            onPress={() => sendCode(undefined, { resend: true })}
+          />
+          <Button title="Change number" variant="ghost" height={44} disabled={!!loading} onPress={() => go('phone')} />
         </>
       ) : null}
 

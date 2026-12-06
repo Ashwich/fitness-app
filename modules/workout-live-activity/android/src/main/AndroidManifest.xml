@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <!-- Put the water bottle back (and re-arm its reminder) after the phone restarts. -->
+  <!-- Re-arm the water reminder after the phone restarts. -->
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
   <application>
@@ -8,6 +8,9 @@
       android:exported="false" />
     <receiver
       android:name="com.fitsera.workoutlive.WaterReceiver"
+      android:exported="false" />
+    <receiver
+      android:name="com.fitsera.workoutlive.CardioReceiver"
       android:exported="false" />
     <receiver
       android:name="com.fitsera.workoutlive.WaterBootReceiver"

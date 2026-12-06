@@ -17,23 +17,30 @@ import android.os.Build
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import kotlin.math.ceil
 import kotlin.math.sin
 
 /**
- * The pinned water bottle: a dark card in the app's colours with a bottle lying on its
- * side that fills as glasses are logged, and a lime "Drink" button that logs one without
- * opening the app. At reminder times it pops up (heads-up); otherwise it sits quietly.
+ * The water reminder: a dark card in the app's colours with a bottle lying on its side that
+ * fills as water is logged, a lime "Drink" button for the usual glass, a second amount, and
+ * "Other amount" to type any amount, all without opening the app.
+ *
+ * It only appears when a reminder is due (it pops up), never just because the app opened,
+ * and it can be swiped away. After a drink it shows the new total and goes away on its own.
  */
 object WaterNotifier {
   private const val CHANNEL_QUIET = "water-bottle"
-  private const val CHANNEL_ALERT = "water-reminder-v2"
+  const val CHANNEL_ALERT = "water-reminder-v2"
   private const val NOTIF_ID = 47110
 
   const val ACTION_DRINK = "com.fitsera.workoutlive.WATER_DRINK"
+  const val ACTION_DRINK_OTHER = "com.fitsera.workoutlive.WATER_DRINK_OTHER"
   const val ACTION_REMIND = "com.fitsera.workoutlive.WATER_REMIND"
+  const val EXTRA_ML = "ml"
+  const val KEY_AMOUNT = "water_ml"
 
-  private fun ensureChannels(ctx: Context) {
+  fun ensureChannels(ctx: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     if (nm.getNotificationChannel(CHANNEL_QUIET) == null) {
@@ -56,9 +63,45 @@ object WaterNotifier {
     PendingIntent.FLAG_UPDATE_CURRENT or
       (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
 
-  private fun drinkIntent(ctx: Context): PendingIntent {
-    val i = Intent(ctx, WaterReceiver::class.java).setAction(ACTION_DRINK).setPackage(ctx.packageName)
-    return PendingIntent.getBroadcast(ctx, 47111, i, flags())
+  /** A Drink button for `ml` (each amount needs its own request code). */
+  fun drinkIntent(ctx: Context, ml: Int, code: Int): PendingIntent {
+    val i = Intent(ctx, WaterReceiver::class.java)
+      .setAction(ACTION_DRINK)
+      .setPackage(ctx.packageName)
+      .putExtra(EXTRA_ML, ml)
+    return PendingIntent.getBroadcast(ctx, code, i, flags())
+  }
+
+  /** "Other amount": a reply box for the ml (the intent must be mutable to carry the text). */
+  fun otherAmountAction(ctx: Context): NotificationCompat.Action {
+    val i = Intent(ctx, WaterReceiver::class.java).setAction(ACTION_DRINK_OTHER).setPackage(ctx.packageName)
+    val mutable = PendingIntent.FLAG_UPDATE_CURRENT or
+      (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+    val pi = PendingIntent.getBroadcast(ctx, 47115, i, mutable)
+    val input = RemoteInput.Builder(KEY_AMOUNT).setLabel("Amount in ml, e.g. 300").build()
+    return NotificationCompat.Action.Builder(R.drawable.wv_ic_drop, "Other amount", pi)
+      .addRemoteInput(input)
+      .setAllowGeneratedReplies(false)
+      .build()
+  }
+
+  /**
+   * Is the water notification on screen now? (Only then does an app sync redraw it.)
+   * The always-pinned bottle from older versions is removed instead.
+   */
+  fun isShowing(ctx: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    val n = try {
+      nm.activeNotifications.firstOrNull { it.id == NOTIF_ID }
+    } catch (e: Exception) {
+      null
+    } ?: return false
+    if ((n.notification.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0) {
+      cancel(ctx)
+      return false
+    }
+    return true
   }
 
   private fun openApp(ctx: Context): PendingIntent? {
@@ -67,42 +110,54 @@ object WaterNotifier {
     return PendingIntent.getActivity(ctx, 47112, launch, flags())
   }
 
-  private fun litres(ml: Int): String {
+  fun litres(ml: Int): String {
     var s = String.format(java.util.Locale.US, "%.2f", ml / 1000.0)
     while (s.endsWith("0")) s = s.dropLast(1)
     if (s.endsWith(".")) s = s.dropLast(1)
     return s
   }
 
-  /** Show or refresh the bottle. `alert` = it's reminder time: pop up with a sound. */
+  /**
+   * Show or refresh the water card. `alert` = it's reminder time: pop up with a sound.
+   * `loggedMl` = a drink was just logged from it: show the new total, then let it go.
+   */
   @SuppressLint("MissingPermission")
-  fun show(ctx: Context, alert: Boolean) {
+  fun show(ctx: Context, alert: Boolean, loggedMl: Int? = null) {
     val s = WaterStore.load(ctx) ?: return
     if (!WorkoutLiveNotifier.canPost(ctx)) return
     ensureChannels(ctx)
 
-    val title = if (s.goalReached) "Water goal reached" else if (alert) "Time to drink water" else "Stay hydrated"
+    val title = when {
+      loggedMl != null && s.goalReached -> "Logged $loggedMl ml · goal reached"
+      loggedMl != null -> "Logged $loggedMl ml"
+      s.goalReached -> "Water goal reached"
+      alert -> "Time to drink water"
+      else -> "Stay hydrated"
+    }
     val left = ceil((s.goalMl - s.ml).coerceAtLeast(0) / s.glassMl.toDouble()).toInt()
     val sub = if (s.goalReached) {
       "${litres(s.ml)} of ${litres(s.goalMl)} L · well done"
     } else {
       "${litres(s.ml)} of ${litres(s.goalMl)} L · $left ${if (left == 1) "glass" else "glasses"} to go"
     }
-    val button = "Drink ${s.glassMl} ml"
+    val button = "+${s.glassMl} ml"
+    val alt = "+${s.altMl} ml"
     val fraction = s.ml / s.goalMl.toFloat()
 
     val small = RemoteViews(ctx.packageName, R.layout.wv_notification_small)
     small.setTextViewText(R.id.wv_title, title)
     small.setImageViewBitmap(R.id.wv_bottle, bottle(fraction, 560, 64))
-    small.setTextViewText(R.id.wv_drink, button)
-    small.setOnClickPendingIntent(R.id.wv_drink, drinkIntent(ctx))
+    small.setTextViewText(R.id.wv_drink, "Drink ${s.glassMl} ml")
+    small.setOnClickPendingIntent(R.id.wv_drink, drinkIntent(ctx, s.glassMl, 47111))
 
     val big = RemoteViews(ctx.packageName, R.layout.wv_notification_big)
     big.setTextViewText(R.id.wv_title, title)
     big.setTextViewText(R.id.wv_sub, sub)
     big.setImageViewBitmap(R.id.wv_bottle, bottle(fraction, 720, 120))
     big.setTextViewText(R.id.wv_drink, button)
-    big.setOnClickPendingIntent(R.id.wv_drink, drinkIntent(ctx))
+    big.setOnClickPendingIntent(R.id.wv_drink, drinkIntent(ctx, s.glassMl, 47111))
+    big.setTextViewText(R.id.wv_drink_alt, alt)
+    big.setOnClickPendingIntent(R.id.wv_drink_alt, drinkIntent(ctx, s.altMl, 47116))
 
     val builder = NotificationCompat.Builder(ctx, if (alert) CHANNEL_ALERT else CHANNEL_QUIET)
       .setSmallIcon(R.drawable.wv_ic_drop)
@@ -113,7 +168,8 @@ object WaterNotifier {
       .setCustomContentView(small)
       .setCustomBigContentView(big)
       .setCustomHeadsUpContentView(small)
-      .setOngoing(true)
+      // Can be swiped away; it comes back at the next reminder.
+      .setOngoing(false)
       .setAutoCancel(false)
       .setOnlyAlertOnce(!alert)
       .setSilent(!alert)
@@ -122,6 +178,9 @@ object WaterNotifier {
       .setCategory(if (alert) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_STATUS)
       .setPriority(if (alert) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
     openApp(ctx)?.let { builder.setContentIntent(it) }
+    builder.addAction(otherAmountAction(ctx))
+    // After a drink it has done its job: gone by itself in a few minutes.
+    if (loggedMl != null) builder.setTimeoutAfter(5 * 60 * 1000L)
     try {
       NotificationManagerCompat.from(ctx).notify(NOTIF_ID, builder.build())
     } catch (e: SecurityException) {

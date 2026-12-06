@@ -2,6 +2,27 @@ import { Screen, TopBar } from '../../components/ui';
 import HistoryCard from '../../components/charts/HistoryCard';
 import { HeartRateDay, SleepDay, hm } from '../../components/charts/DayCharts';
 import { getDailyMetric } from '../../services/healthStore';
+import { getSavedMetric } from '../../services/healthHistory';
+import { toLocalISODate } from '../../utils/date';
+
+/**
+ * One value per day: what the phone / watch has now, and for days it doesn't have (older
+ * than the store keeps, watch disconnected, new phone), what was saved to the account.
+ */
+async function loadMetric(key, start, end) {
+  const [device, saved] = await Promise.all([
+    getDailyMetric(key, start, end).catch(() => null),
+    getSavedMetric(key, start).catch(() => ({})),
+  ]);
+  if (device) return device.map((d) => ({ date: d.date, value: d.value ?? saved[d.date] ?? null }));
+  const today = toLocalISODate();
+  const out = [];
+  for (const d = new Date(start); d < end; d.setDate(d.getDate() + 1)) {
+    const date = toLocalISODate(d);
+    out.push({ date, value: date <= today ? saved[date] ?? null : null });
+  }
+  return out;
+}
 
 /** Everything a metric's history page needs to know. */
 export const METRICS = {
@@ -64,7 +85,7 @@ export default function MetricScreen({ navigation, route }) {
   return (
     <Screen header={<TopBar onBack={() => navigation.goBack()} title={m.title} />}>
       <HistoryCard
-        load={(start, end) => getDailyMetric(key, start, end)}
+        load={(start, end) => loadMetric(key, start, end)}
         ranges={m.ranges || ['week', 'month', 'year']}
         initialRange={m.initialRange}
         renderDay={m.renderDay}

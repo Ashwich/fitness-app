@@ -15,13 +15,9 @@ import {
 } from '../../components/ui';
 import { colors } from '../../theme/opengym';
 import { useAuth } from '../../context/AuthContext';
-import {
-  confirmPhoneOtp,
-  formatFirebaseAuthError,
-  isFirebaseNativeReady,
-  normalizePhoneToE164,
-  sendPhoneOtp,
-} from '../../services/firebaseAuthService';
+import { normalizePhoneToE164 } from '../../services/firebaseAuthService';
+import { sendPhoneCode, verifyPhoneCodeForLink } from '../../api/services/authService';
+import { getReadableError } from '../../utils/apiError';
 
 const pretty = (e164) => (e164 ? e164.replace(/^\+91(\d{5})(\d{5})$/, '+91 $1 $2') : '');
 
@@ -40,9 +36,9 @@ export default function LinkPhoneScreen({ navigation, route }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [other, setOther] = useState(null);
-  const confirmation = useRef(null);
-  const idToken = useRef(null);
-  const canVerify = isFirebaseNativeReady();
+  // Proof from the server that the SMS code was right (MSG91), for linking the number.
+  const phoneToken = useRef(null);
+  const canVerify = true;
   const codeRef = useRef('');
   codeRef.current = code;
   const verifyRef = useRef(null);
@@ -59,7 +55,7 @@ export default function LinkPhoneScreen({ navigation, route }) {
 
   const link = async (opts = {}) => {
     const result = await linkPhoneForGym(e164 || normalizePhoneToE164(phone), {
-      idToken: idToken.current || undefined,
+      phoneToken: phoneToken.current || undefined,
       ...opts,
     });
     if (result.success) return done(result);
@@ -69,7 +65,7 @@ export default function LinkPhoneScreen({ navigation, route }) {
       return null;
     }
     if (result.code === 'PHONE_VERIFICATION_INVALID') {
-      idToken.current = null;
+      phoneToken.current = null;
       setStep('phone');
     }
     setError(result.error || 'Could not add this number');
@@ -86,16 +82,12 @@ export default function LinkPhoneScreen({ navigation, route }) {
     setE164(n);
     setBusy(true);
     try {
-      if (!canVerify) {
-        // Expo Go / dev build without Firebase: the dev backend accepts unverified numbers.
-        await link();
-        return;
-      }
-      confirmation.current = await sendPhoneOtp(n);
+      await sendPhoneCode(n, { resend: step === 'code' });
       setCode('');
       setStep('code');
     } catch (e) {
-      setError(formatFirebaseAuthError(e));
+      setError(getReadableError(e));
+      if (e?.response?.data?.code === 'OTP_TOO_SOON') setStep('code');
     } finally {
       setBusy(false);
     }
@@ -110,11 +102,12 @@ export default function LinkPhoneScreen({ navigation, route }) {
     }
     setBusy(true);
     try {
-      const res = await confirmPhoneOtp(confirmation.current, code);
-      idToken.current = res.idToken;
+      const res = await verifyPhoneCodeForLink(e164 || normalizePhoneToE164(phone), code.trim());
+      phoneToken.current = res?.phoneToken || null;
       await link();
     } catch (e) {
-      setError(formatFirebaseAuthError(e));
+      setError(getReadableError(e));
+      setCode('');
     } finally {
       setBusy(false);
     }
@@ -136,7 +129,7 @@ export default function LinkPhoneScreen({ navigation, route }) {
     setStep('phone');
     setOther(null);
     setCode('');
-    idToken.current = null;
+    phoneToken.current = null;
     setError('');
   };
 

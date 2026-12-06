@@ -31,7 +31,7 @@ import {
   fmt,
 } from '../../utils/profileTargets';
 import { bmiCategory, calculateBmi } from '../../utils/autoGoals';
-import { cmToFtIn, ftInToCm, kgToLb, setHeightUnit, useHeightUnit, useUnits } from '../../services/unitsService';
+import { cmToFtIn, ftInToCm, kgToLb, setHeightUnit, setUnits, useHeightUnit, useUnits } from '../../services/unitsService';
 
 /* ------------------------------------------------------------ About you */
 
@@ -167,7 +167,19 @@ export function BodyForm({ value, onChange }) {
 
       <Card style={styles.sliderCard}>
         <View style={styles.sliderHead}>
-          <Txt style={styles.sliderLabel}>Weight</Txt>
+          <View style={{ gap: 8 }}>
+            <Txt style={styles.sliderLabel}>Weight</Txt>
+            <Segmented
+              size="sm"
+              inset
+              value={imperial ? 'lb' : 'kg'}
+              onChange={(u) => setUnits(u === 'lb' ? 'imperial' : 'metric')}
+              options={[
+                { value: 'kg', label: 'kg' },
+                { value: 'lb', label: 'lbs' },
+              ]}
+            />
+          </View>
           <Txt style={styles.sliderValue}>
             {imperial ? kgToLb(value.weightKg) : value.weightKg}
             <Txt style={styles.sliderUnit}>{imperial ? ' lb' : ' kg'}</Txt>

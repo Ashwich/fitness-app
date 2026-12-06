@@ -27,13 +27,67 @@ const unwrap = (res) => {
   return d && typeof d === 'object' && 'data' in d ? d.data : d;
 };
 
+const APP_STORE_ID = '6815134371';
+
+/** 1 when version a is newer than b ('1.10.0' > '1.9.2'), -1 when older, else 0. */
+export function compareVersions(a, b) {
+  const x = String(a || '').split('.').map((n) => parseInt(n, 10) || 0);
+  const y = String(b || '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) {
+    if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) ? 1 : -1;
+  }
+  return 0;
+}
+
+/**
+ * iPhone: the version live on the App Store (Apple's public lookup), so the update popup
+ * appears by itself when a new version is released, without anyone setting it in super
+ * admin. null when unknown.
+ */
+async function appStoreVersion() {
+  if (Platform.OS !== 'ios') return null;
+  for (const country of ['in', '']) {
+    try {
+      const q = `id=${APP_STORE_ID}${country ? `&country=${country}` : ''}&_=${Date.now()}`;
+      const res = await fetch(`https://itunes.apple.com/lookup?${q}`);
+      const json = await res.json();
+      const v = json?.results?.[0]?.version;
+      if (v) return String(v);
+    } catch {
+      // Try the next store / give up.
+    }
+  }
+  return null;
+}
+
+/** Saved "Later" for this version (number build or store version string)? */
+async function snoozed(latest) {
+  try {
+    const s = JSON.parse((await AsyncStorage.getItem(SNOOZE_KEY)) || 'null');
+    return Boolean(s && String(s.build) === String(latest) && s.until > Date.now());
+  } catch {
+    return false;
+  }
+}
+
 /** null when up to date, else { latest, required, url, notes }. */
 export async function checkForUpdate({ ignoreSnooze = false } = {}) {
   const build = currentBuild();
   if (!build) return null; // Expo Go / dev
-  const info = unwrap(await apiClient.get('/app/version', { params: { platform: Platform.OS }, timeout: 8000 }));
+  let info = null;
+  try {
+    info = unwrap(await apiClient.get('/app/version', { params: { platform: Platform.OS }, timeout: 8000 }));
+  } catch {
+    info = null;
+  }
   const latest = Number(info?.latest) || 0;
-  if (!latest || build >= latest) return null;
+  if (!latest || build >= latest) {
+    // Nothing set in super admin (or already on it): ask the App Store directly.
+    const store = await appStoreVersion();
+    if (!store || compareVersions(store, currentVersion()) <= 0) return null;
+    if (!ignoreSnooze && (await snoozed(store))) return null;
+    return { latest: store, required: false, url: storeUrl(), notes: '' };
+  }
   const required = build < (Number(info?.minimum) || 0);
   if (!required && !ignoreSnooze) {
     try {

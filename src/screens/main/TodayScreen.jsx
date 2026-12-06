@@ -52,6 +52,7 @@ import { getWorkoutHistory } from '../../services/workoutLogService';
 import DayBar from '../../components/home/DayBar';
 import WeightCard from '../../components/home/WeightCard';
 import CardioRow from '../../components/home/CardioRow';
+import ShareDaySheet from '../../components/health/ShareDaySheet';
 import { bmiCategory } from '../../utils/autoGoals';
 import { cycleOn, getPeriodSettings } from '../../services/periodTrackingService';
 
@@ -103,6 +104,7 @@ export default function TodayScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [heart, setHeart] = useState(null);
   const [distanceM, setDistanceM] = useState(null);
+  const [sharingDay, setSharingDay] = useState(false);
   const [cycleState, setCycleState] = useState(null);
   const [health, refreshHealth] = useHealthStatus();
   // "Connect your watch" can be dismissed; it stays reachable from Settings → Connect devices.
@@ -352,7 +354,16 @@ export default function TodayScreen({ navigation }) {
             <Txt style={styles.tripleLabel}>active min</Txt>
           </View>
         </View>
+        {/* Share / save the day's steps as an image, like a walk or run. */}
+        <View style={styles.stepsShare}>
+          <RoundButton icon="share" size={38} bg={colors.surface2} label="Share your steps" onPress={() => setSharingDay(true)} />
+        </View>
       </Pressable>
+      <ShareDaySheet
+        visible={sharingDay}
+        onClose={() => setSharingDay(false)}
+        day={{ steps, goal: stepGoal, kcal: burned, km, activeMin, iso }}
+      />
 
       {isToday ? <CardioRow navigation={navigation} /> : null}
 
@@ -510,6 +521,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.xl,
     backgroundColor: colors.surface,
   },
+  stepsShare: { position: 'absolute', top: 12, right: 12 },
   ringCenter: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 24 },
   ringValue: { fontSize: 40, lineHeight: 44, fontWeight: '600', letterSpacing: -1.2, includeFontPadding: false, textAlign: 'center' },
   ringSub: { fontSize: 14, lineHeight: 18, color: colors.label2, includeFontPadding: false, textAlign: 'center' },

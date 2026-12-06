@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { colors } from '../../theme/opengym';
-import { Icon } from '../ui';
+import { Icon, Txt } from '../ui';
+import { lastHere } from '../../services/routeTracker';
 
 let WebView = null;
 try {
@@ -25,8 +26,12 @@ export const ROUTE_GREEN = '#16A34A';
  * posts "ready" once MapLibre has loaded, and only then is the route / dot sent, so nothing
  * is lost to a page that isn't ready yet. Put the map in a screen that doesn't scroll so
  * drags pan the map instead of the page.
+ *
+ * It opens on the last place the phone was seen (the person's own city), not on all of
+ * India, and zooms with two fingers, a double tap or the + / − buttons, like Google Maps.
+ * Following the walk never changes the zoom the person picked.
  */
-const html = (live) => `<!doctype html>
+const html = (live, start) => `<!doctype html>
 <html><head>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
@@ -43,19 +48,25 @@ html,body,#m{margin:0;padding:0;height:100%;width:100%;background:#EEF0EA;touch-
 </style></head><body><div id="m"></div>
 <script>
 var LIVE = ${live ? 'true' : 'false'};
+var START = ${start ? `[${start[1]}, ${start[0]}]` : 'null'};
 var follow = LIVE;
+var touching = false;
 function post(m){ try { window.ReactNativeWebView.postMessage(m); } catch (e) {} }
 var map = new maplibregl.Map({
   container: 'm',
   style: 'https://tiles.openfreemap.org/styles/liberty',
-  center: [78.9, 22.5],
-  zoom: 3.6,
+  center: START || [78.9, 22.5],
+  zoom: START ? 14.5 : 3.6,
   attributionControl: false,
   pitchWithRotate: false,
   dragRotate: false,
   touchPitch: false
 });
 map.touchZoomRotate.disableRotation();
+// While a finger is on the map, never move it from code (it would fight a pinch).
+document.addEventListener('touchstart', function () { touching = true; }, { passive: true });
+document.addEventListener('touchend', function (e) { if (!e.touches || !e.touches.length) touching = false; }, { passive: true });
+document.addEventListener('touchcancel', function () { touching = false; }, { passive: true });
 var ready = false, nowMarker = null, startMarker = null, meMarker = null, placed = false, lastBounds = null;
 function el(cls){ var d=document.createElement('div'); d.className='dot '+cls; return d; }
 map.on('load', function () {
@@ -70,7 +81,7 @@ map.on('load', function () {
   post('ready');
 });
 map.on('dragstart', function () { follow = false; post('moved'); });
-map.on('zoomstart', function (e) { if (e.originalEvent) { follow = false; post('moved'); } });
+function zoomBy(d) { map.easeTo({ zoom: map.getZoom() + d, duration: 250 }); }
 function setCenter(lat, lng) {
   if (placed) return;
   placed = true;
@@ -96,7 +107,8 @@ function setRoute(segs) {
   all.forEach(function (p) { b.extend([p[1], p[0]]); });
   lastBounds = b;
   if (LIVE) {
-    if (follow) map.easeTo({ center: [last[1], last[0]], zoom: placed ? Math.max(map.getZoom(), 15) : 16, duration: placed ? 600 : 0 });
+    if (!placed) map.jumpTo({ center: [last[1], last[0]], zoom: 16 });
+    else if (follow && !touching) map.easeTo({ center: [last[1], last[0]], duration: 600 });
     placed = true;
   } else if (!placed) {
     placed = true;
@@ -107,13 +119,13 @@ function setMe(lat, lng) {
   if (!meMarker) { var d = document.createElement('div'); d.className = 'me'; meMarker = new maplibregl.Marker({ element: d }).addTo(map); }
   meMarker.setLngLat([lng, lat]);
   if (!placed) { placed = true; map.jumpTo({ center: [lng, lat], zoom: 16 }); }
-  else if (follow) map.easeTo({ center: [lng, lat], duration: 600 });
+  else if (follow && !touching) map.easeTo({ center: [lng, lat], duration: 600 });
 }
 function recenter() {
   follow = LIVE;
   if (LIVE) {
     var at = nowMarker || meMarker;
-    if (at) map.easeTo({ center: at.getLngLat(), zoom: Math.max(map.getZoom(), 16), duration: 500 });
+    if (at) map.easeTo({ center: at.getLngLat(), zoom: Math.max(map.getZoom(), 15), duration: 500 });
   } else if (!fit(true) && meMarker) {
     map.easeTo({ center: meMarker.getLngLat(), zoom: 16, duration: 500 });
   }
@@ -125,7 +137,24 @@ export default function RouteMap({ route, center, me, live = false, height = 260
   // Bumped each time the page reports MapLibre is ready (also after a reload).
   const [ready, setReady] = useState(0);
   const [moved, setMoved] = useState(false);
-  const source = useMemo(() => ({ html: html(live), baseUrl: 'https://tiles.openfreemap.org/' }), [live]);
+  // Where to open: the last known spot (their city), looked up once before the page is built.
+  const [start, setStart] = useState(undefined);
+  useEffect(() => {
+    let on = true;
+    lastHere()
+      .then((p) => on && setStart(p || null))
+      .catch(() => on && setStart(null));
+    return () => {
+      on = false;
+    };
+  }, []);
+  const opening = start === undefined ? undefined : (route || []).flat()[0] || me || center || start;
+  const source = useMemo(
+    () => (opening === undefined ? null : { html: html(live, opening), baseUrl: 'https://tiles.openfreemap.org/' }),
+    // Built once: later positions are sent in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [live, opening === undefined],
+  );
 
   const run = (js) => ready && ref.current?.injectJavaScript(`try{${js}}catch(e){} true;`);
 
@@ -147,8 +176,14 @@ export default function RouteMap({ route, center, me, live = false, height = 260
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, meKey]);
 
-  if (!WebView) {
-    return <View style={[styles.box, height != null && { height }, style]} />;
+  if (!WebView || !source) {
+    return (
+      <View style={[styles.box, height != null && { height }, style]}>
+        <View style={styles.loading} pointerEvents="none">
+          {WebView ? <ActivityIndicator color={colors.label2} /> : null}
+        </View>
+      </View>
+    );
   }
   const hasSomething = Boolean(me || (route || []).some((s) => s.length));
   return (
@@ -178,6 +213,29 @@ export default function RouteMap({ route, center, me, live = false, height = 260
           <ActivityIndicator color={colors.label2} />
         </View>
       ) : null}
+      {ready ? (
+        <View style={styles.zoom}>
+          <Pressable
+            onPress={() => run('zoomBy(1);')}
+            style={({ pressed }) => [styles.zoomBtn, pressed && { opacity: 0.6 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Zoom in"
+            hitSlop={4}
+          >
+            <Txt style={styles.zoomText}>+</Txt>
+          </Pressable>
+          <View style={styles.zoomLine} />
+          <Pressable
+            onPress={() => run('zoomBy(-1);')}
+            style={({ pressed }) => [styles.zoomBtn, pressed && { opacity: 0.6 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Zoom out"
+            hitSlop={4}
+          >
+            <Txt style={styles.zoomText}>−</Txt>
+          </Pressable>
+        </View>
+      ) : null}
       {ready && hasSomething && moved ? (
         <Pressable
           onPress={() => {
@@ -199,6 +257,23 @@ export default function RouteMap({ route, center, me, live = false, height = 260
 const styles = StyleSheet.create({
   box: { borderRadius: 20, overflow: 'hidden', backgroundColor: '#EEF0EA' },
   loading: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  zoom: {
+    position: 'absolute',
+    right: 12,
+    top: 12,
+    width: 44,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 3,
+  },
+  zoomBtn: { height: 44, alignItems: 'center', justifyContent: 'center' },
+  zoomText: { fontSize: 24, fontWeight: '500', lineHeight: 28 },
+  zoomLine: { height: StyleSheet.hairlineWidth, backgroundColor: colors.label3, marginHorizontal: 8 },
   locate: {
     position: 'absolute',
     right: 12,

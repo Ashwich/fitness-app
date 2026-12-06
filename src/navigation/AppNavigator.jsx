@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
-import { AppState, Platform, StyleSheet } from 'react-native';
+import { AppState, Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { BottomTabBar, createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import AdBanner, { WithAdBanner } from '../components/ads/AdBanner';
 import { createNavigationContainerRef, DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { AppLoader } from '../components/AppLoader';
@@ -9,13 +10,14 @@ import { Icon } from '../components/ui/Icon';
 import { useAuth } from '../context/AuthContext';
 import { GymLinkedModal } from '../components/GymLinkedModal';
 import UpdatePrompt from '../components/UpdatePrompt';
+import RatePrompt from '../components/RatePrompt';
 import BadgeCelebration from '../components/badges/BadgeCelebration';
 import { remindersChanged, syncReminders } from '../services/notificationService';
 import { syncHealthHistory } from '../services/healthHistory';
 import { syncCardio } from '../services/cardioHistory';
 import { syncWaterLive } from '../services/waterLive';
 import { setupWorkoutNotifications } from '../services/workoutLiveService';
-import { restoreCardio, setCardioOpener } from '../services/cardioLiveService';
+import { restoreCardio, setCardioOpener, takeCardioAction } from '../services/cardioLiveService';
 import CardioScreen from '../screens/main/CardioScreen';
 import FastingScreen from '../screens/main/FastingScreen';
 import CardioHistoryScreen, { CardioDetailScreen } from '../screens/main/CardioHistoryScreen';
@@ -95,6 +97,13 @@ const MainTabs = ({ navigation }) => {
   return (
     <>
       <Tabs.Navigator
+        // Ad banner just above the tab bar, on every tab.
+        tabBar={(props) => (
+          <View>
+            <AdBanner />
+            <BottomTabBar {...props} />
+          </View>
+        )}
         screenOptions={({ route }) => ({
           headerShown: false,
           tabBarActiveTintColor: colors.label,
@@ -114,6 +123,8 @@ const MainTabs = ({ navigation }) => {
       <GymLinkedModal onOpenGym={() => navigation.navigate('MainTabs', { screen: 'Gym' })} />
       {/* "Badge unlocked" moment, from anywhere in the app. */}
       <BadgeCelebration onOpenBadges={() => navigation.navigate('Badges')} />
+      {/* "Enjoying Fitsera?" store rating, now and then. */}
+      <RatePrompt />
     </>
   );
 };
@@ -141,15 +152,16 @@ const AuthenticatedNavigator = () => {
     // Save wearable history to the account (throttled inside to every few hours).
     syncHealthHistory().catch(() => {});
     syncCardio().catch(() => {});
-    // Water bottle on the lock screen / in notifications (and glasses logged from it).
+    // Water logged from the reminder buttons, and the drink sizes / reminder times for them.
     syncWaterLive();
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') {
         remindersChanged();
         syncHealthHistory().catch(() => {});
         syncCardio().catch(() => {});
-        // iPhone ends Live Activities after about 8 hours; opening the app brings it back.
         syncWaterLive();
+        // Pause / Resume / Finish pressed on the walk / run notification.
+        takeCardioAction().catch(() => {});
       }
     });
     return () => sub.remove();
@@ -179,7 +191,13 @@ const AuthenticatedNavigator = () => {
 
   return (
     <SelectedDayProvider>
-    <RootStack.Navigator screenOptions={stackOptions}>
+    <RootStack.Navigator
+      screenOptions={stackOptions}
+      // Every other screen gets the ad banner at the bottom (the tabs have their own).
+      screenLayout={({ route, children }) =>
+        route.name === 'MainTabs' ? children : <WithAdBanner>{children}</WithAdBanner>
+      }
+    >
       <RootStack.Screen name="MainTabs" component={MainTabs} />
       <RootStack.Screen name="Activity" component={ActivityScreen} />
       <RootStack.Screen name="Cardio" component={CardioScreen} />

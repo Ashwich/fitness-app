@@ -1,14 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getCardioHistory } from './cardioHistory';
-import { getStepsGoal, getStepsHistory } from './healthService';
+import { apiClient } from '../api/client';
+import { getCardioHistory, syncCardio } from './cardioHistory';
+import { getStepsGoal, getStepsHistory, getTodaySteps } from './healthService';
 import { getHealthHistory } from './healthHistory';
 import { toLocalISODate } from '../utils/date';
 
 /**
- * Badges: total steps across walks / runs recorded in the app, and days in a row the
- * daily step goal was hit. Earned badges are kept per account on this phone; both kinds
- * can be worked out again from synced data (walk / run history and the server's daily
- * health summaries), so a reinstall earns them back.
+ * Badges: steps in a single day (the day's step count, or that day's walks / runs added up,
+ * whichever is higher), and days in a row the daily step goal was hit. Only days from the
+ * first time the app is used (per account, on this phone) count, so step history the phone
+ * already had never earns a badge. Earned badges are kept per account on this phone and on
+ * the account (server), so a reinstall or a new phone keeps them.
  *
  * Screens call requestBadgeCheck(); <BadgeCelebration /> (which knows who is signed in)
  * runs the check and plays the animation for anything new.
@@ -56,7 +58,7 @@ export const BADGES = [
     big: k(goal),
     small: 'STEPS',
     title,
-    text: `Walk or run ${goal.toLocaleString('en-IN')} steps in total with Fitsera.`,
+    text: `Walk ${goal.toLocaleString('en-IN')} steps in a single day: your day's total steps, or your walks and runs that day added up.`,
     colors: P[tone],
   })),
   ...STREAK_GOALS.map(([goal, tone, title]) => ({
@@ -71,17 +73,48 @@ export const BADGES = [
   })),
 ];
 
-const KEY = (userId) => `fitsera_badges_v1:${userId || 'me'}`;
-const EMPTY = { earned: {}, days: {}, best: 0, current: 0, walked: 0 };
+// v2: badges count only what happens after the app is first used on this phone (see `since`).
+const KEY = (userId) => `fitsera_badges_v2:${userId}`;
+const LAST_USER_KEY = 'fitsera_badges_last_user';
+const EMPTY = { since: null, sinceAt: 0, base: 0, earned: {}, days: {}, best: 0, current: 0, walked: 0, bestDay: 0 };
+const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-async function load(userId) {
+/** Steps of one walk / run; older ones saved without steps (no step sensor) count by distance. */
+const stepsOf = (a) => {
+  const n = Number(a?.steps) || 0;
+  if (n > 0) return n;
+  const km = Number(a?.km) || 0;
+  return km > 0 ? Math.round((km * 1000) / (a?.kind === 'run' ? 1.0 : 0.75)) : 0;
+};
+
+/**
+ * What the step badges are measured by: the most steps in a single day, where a day is the
+ * higher of the phone's step count and that day's walks / runs added together.
+ */
+const stepValue = (s) => Number(s.bestDay) || 0;
+
+/**
+ * The account the badges belong to. At launch the signed-in user can take a moment to load
+ * (or fail to load offline); fall back to the last account seen on this phone so earned
+ * badges never look like they disappeared.
+ */
+async function resolveUser(userId) {
+  if (userId) {
+    AsyncStorage.setItem(LAST_USER_KEY, String(userId)).catch(() => {});
+    return String(userId);
+  }
+  return (await AsyncStorage.getItem(LAST_USER_KEY).catch(() => null)) || null;
+}
+
+async function load(uid) {
+  if (!uid) return { ...EMPTY };
   try {
-    return { ...EMPTY, ...JSON.parse((await AsyncStorage.getItem(KEY(userId))) || '{}') };
+    return { ...EMPTY, ...JSON.parse((await AsyncStorage.getItem(KEY(uid))) || '{}') };
   } catch {
     return { ...EMPTY };
   }
 }
-const save = (userId, s) => AsyncStorage.setItem(KEY(userId), JSON.stringify(s)).catch(() => {});
+const save = (uid, s) => (uid ? AsyncStorage.setItem(KEY(uid), JSON.stringify(s)).catch(() => {}) : Promise.resolve());
 
 /** Longest run of goal days, and the run ending today (or yesterday, if today isn't done yet). */
 export function streaksOf(days, goal) {
@@ -109,72 +142,192 @@ export function streaksOf(days, goal) {
 
 /** Saved state with each badge's progress: [{ ...badge, earnedAt, value, progress }]. */
 export async function getBadges(userId) {
-  const s = await load(userId);
+  const s = await load(await resolveUser(userId));
   return {
+    // A badge the saved data qualifies for always shows as earned, even if its earned
+    // record was lost; the next check stores it.
     list: BADGES.map((b) => {
-      const value = b.group === 'steps' ? s.walked : s.best;
-      return { ...b, earnedAt: s.earned[b.id] || null, value, progress: Math.min(1, value / b.goal) };
+      const value = b.group === 'steps' ? stepValue(s) : s.best;
+      const earnedAt = s.earned[b.id] || (value >= b.goal ? Date.now() : null);
+      return { ...b, earnedAt, value, progress: Math.min(1, value / b.goal) };
     }),
+    since: s.since,
     walked: s.walked,
+    bestDay: s.bestDay || 0,
     best: s.best,
     current: s.current,
   };
 }
 
-let checking = null;
-let lastStreakCheck = 0;
+/* ------------------------------------------------------------ account copy */
 
-/**
- * Recount and record newly earned badges. Returns the new ones (highest first).
- * The step-history read is skipped if it ran in the last minute, unless `force`.
- */
-export function checkBadges(userId, { force = false } = {}) {
+const unwrap = (res) => {
+  const d = res?.data;
+  return d && typeof d === 'object' && 'data' in d ? d.data : d;
+};
+const pulled = new Set(); // accounts read from the server this session
+const pushed = {}; // uid → last payload sent
+
+/** Fold the account's saved badges into `s` (same rules as the server's merge). */
+function mergeInto(s, r) {
+  if (!r || !ISO_RE.test(String(r.since || ''))) return;
+  if (!s.since || !ISO_RE.test(s.since) || r.since < s.since) {
+    s.since = r.since;
+    s.sinceAt = Number(r.sinceAt) || 0;
+    s.base = Number(r.base) || 0;
+  }
+  Object.entries(r.earned || {}).forEach(([id, at]) => {
+    const t = Number(at);
+    if (t > 0) s.earned[id] = s.earned[id] ? Math.min(s.earned[id], t) : t;
+  });
+  Object.entries(r.days || {}).forEach(([iso, n]) => {
+    if (ISO_RE.test(iso) && Number(n) > (s.days[iso] || 0)) s.days[iso] = Number(n);
+  });
+  s.best = Math.max(Number(s.best) || 0, Number(r.best) || 0);
+  s.bestDay = Math.max(Number(s.bestDay) || 0, Number(r.bestDay) || 0);
+}
+
+async function pullAccount(uid, s) {
+  if (pulled.has(uid)) return;
+  try {
+    mergeInto(s, unwrap(await apiClient.get('/badges/state', { timeout: 10000 })));
+    pulled.add(uid);
+  } catch {
+    // Offline: try again next check.
+  }
+}
+
+async function pushAccount(uid, s) {
+  if (!s.since) return;
+  const body = {
+    since: s.since,
+    sinceAt: s.sinceAt || 0,
+    base: s.base || 0,
+    earned: s.earned,
+    best: s.best || 0,
+    bestDay: s.bestDay || 0,
+    days: s.days,
+  };
+  const json = JSON.stringify(body);
+  if (pushed[uid] === json) return;
+  try {
+    await apiClient.put('/badges/state', body, { timeout: 10000 });
+    pushed[uid] = json;
+  } catch {
+    // Offline: sent with the next check.
+  }
+}
+
+let checking = null;
+
+/** Recount and record newly earned badges. Returns the new ones (highest first). */
+export function checkBadges(userId) {
+  if (!userId) return Promise.resolve([]);
   if (!checking) {
-    checking = run(userId, force).finally(() => {
+    checking = run(String(userId)).finally(() => {
       checking = null;
     });
   }
   return checking;
 }
 
-async function run(userId, force) {
-  const s = await load(userId);
+/** Whole days from `since` to today, inclusive. */
+const daysSince = (since) =>
+  Math.max(1, Math.round((new Date(`${toLocalISODate()}T12:00:00`) - new Date(`${since}T12:00:00`)) / 86400000) + 1);
 
-  // Walk / run steps (all synced activities).
-  const history = await getCardioHistory().catch(() => []);
-  s.walked = (history || []).reduce((n, a) => n + (Number(a.steps) || 0), 0);
+async function run(uid) {
+  await resolveUser(uid);
+  const s = await load(uid);
+  const today = toLocalISODate();
+  // After a reinstall / on a new phone, carry on from what the account has.
+  await pullAccount(uid, s);
 
-  // Daily steps: server history (up to 2 years) + this phone (30 days) + what we kept.
-  if (force || Date.now() - lastStreakCheck > 60000) {
-    lastStreakCheck = Date.now();
-    const [server, local, goal] = await Promise.all([
-      getHealthHistory(400).catch(() => []),
-      getStepsHistory(30).catch(() => ({})),
-      getStepsGoal().catch(() => 10000),
-    ]);
-    const merge = (iso, n) => {
-      if (n > 0 && n > (s.days[iso] || 0)) s.days[iso] = Math.round(n);
-    };
-    (server || []).forEach((d) => d?.date && merge(String(d.date).slice(0, 10), Number(d.steps) || 0));
-    Object.entries(local || {}).forEach(([iso, n]) => merge(iso, Number(n) || 0));
-    // Keep about 13 months.
-    const cutoff = toLocalISODate(new Date(Date.now() - 400 * 86400000));
-    Object.keys(s.days).forEach((iso) => iso < cutoff && delete s.days[iso]);
-    const st = streaksOf(s.days, goal || 10000);
-    s.current = st.current;
-    s.best = Math.max(s.best, st.best);
+  const fresh0 = !s.since || !ISO_RE.test(s.since);
+  const span = fresh0 ? 1 : Math.min(400, daysSince(s.since));
+
+  const [history, server, local, goal, todaySteps] = await Promise.all([
+    syncCardio()
+      .catch(() => {})
+      .then(() => getCardioHistory())
+      .catch(() => []),
+    span > 30 ? getHealthHistory(span + 1).catch(() => []) : Promise.resolve([]),
+    getStepsHistory(span).catch(() => ({})),
+    getStepsGoal().catch(() => 10000),
+    getTodaySteps().catch(() => 0),
+  ]);
+
+  // Only what happens after the first time Fitsera ran for this account on this phone
+  // counts: step history Apple Health / Health Connect already had never earns a badge,
+  // and on that first day only the steps taken after it (above `base`) count.
+  if (fresh0) {
+    s.since = today;
+    s.sinceAt = Date.now();
+    s.base = Math.round(Math.max(Number(todaySteps) || 0, Number(local?.[today]) || 0));
+    s.days = {};
+    s.earned = {};
+    s.best = 0;
+    s.current = 0;
+    s.bestDay = 0;
+    await save(uid, s);
   }
+  // Health access is often granted a few minutes after the first launch (during setup):
+  // the first step reading that shows up then is still "before Fitsera", not new steps.
+  const todayRaw = Math.round(Math.max(Number(todaySteps) || 0, Number(local?.[today]) || 0));
+  if (!fresh0 && today === s.since && !(Number(s.base) > 0) && todayRaw > 0 && Date.now() - (s.sinceAt || 0) < 30 * 60000) {
+    s.base = todayRaw;
+  }
+  const counts = (iso) => ISO_RE.test(iso) && iso >= s.since && iso <= today;
+
+  const merge = (iso, n) => {
+    if (!counts(iso)) return;
+    const v = Math.round(Number(n) || 0) - (iso === s.since ? Number(s.base) || 0 : 0);
+    if (v > 0 && v > (s.days[iso] || 0)) s.days[iso] = v;
+  };
+
+  // Daily step totals from the phone / watch, and the account's saved days.
+  merge(today, todaySteps);
+  Object.entries(local || {}).forEach(([iso, n]) => merge(iso, n));
+  (server || []).forEach((d) => d?.date && merge(String(d.date).slice(0, 10), d.steps));
+
+  // Walks and runs recorded in Fitsera on the same day add up; a day counts the higher of
+  // that and the phone's step count.
+  const perDay = {};
+  let walked = 0;
+  (history || []).forEach((a) => {
+    const t = a?.startedAt ? new Date(a.startedAt) : null;
+    if (!t || Number.isNaN(t.getTime())) return;
+    const iso = toLocalISODate(t);
+    if (!counts(iso) || (s.sinceAt && t.getTime() < s.sinceAt)) return;
+    const n = stepsOf(a);
+    walked += n;
+    perDay[iso] = (perDay[iso] || 0) + n;
+  });
+  Object.entries(perDay).forEach(([iso, n]) => {
+    // Walks on the first day were all after install: they count in full.
+    if (n > (s.days[iso] || 0)) s.days[iso] = n;
+  });
+  s.walked = walked;
+
+  // Drop anything outside the counted window (bad keys, days before `since`).
+  Object.keys(s.days).forEach((iso) => !counts(iso) && delete s.days[iso]);
+
+  const st = streaksOf(s.days, Number(goal) > 0 ? Number(goal) : 10000);
+  s.current = st.current;
+  s.best = Math.max(Number(s.best) || 0, st.best);
+  s.bestDay = Math.max(Number(s.bestDay) || 0, 0, ...Object.values(s.days).map((n) => Number(n) || 0));
 
   const fresh = [];
   const now = Date.now();
   for (const b of BADGES) {
-    const value = b.group === 'steps' ? s.walked : s.best;
+    const value = b.group === 'steps' ? stepValue(s) : s.best;
     if (value >= b.goal && !s.earned[b.id]) {
       s.earned[b.id] = now;
       fresh.push(b);
     }
   }
-  await save(userId, s);
+  // Saved before anyone is told about a new badge, so it is there after the app is closed.
+  await save(uid, s);
+  pushAccount(uid, s);
   // Highest first within each group, steps before streaks.
   return fresh.sort((a, b) => (a.group === b.group ? b.goal - a.goal : a.group === 'steps' ? -1 : 1));
 }

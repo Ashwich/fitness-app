@@ -78,10 +78,9 @@ export default function BadgeCelebration({ onOpenBadges }) {
     async (opts) => {
       if (!userId) return;
       const fresh = await checkBadges(userId, opts).catch(() => []);
-      if (fresh.length) {
-        emitBadgesChange();
-        setQueue(fresh);
-      }
+      // Progress (best day, streak) can move without a new badge: refresh the lists either way.
+      emitBadgesChange();
+      if (fresh.length) setQueue(fresh);
     },
     [userId],
   );
@@ -89,10 +88,13 @@ export default function BadgeCelebration({ onOpenBadges }) {
   useEffect(() => {
     if (!userId) return undefined;
     const t = setTimeout(() => check(), 2500);
+    // Steps keep climbing while the app is open; look again every few minutes.
+    const every = setInterval(() => AppState.currentState === 'active' && check(), 4 * 60000);
     const off = onBadgeCheckRequest((opts) => check(opts));
     const sub = AppState.addEventListener('change', (s) => s === 'active' && check());
     return () => {
       clearTimeout(t);
+      clearInterval(every);
       off();
       sub.remove();
     };

@@ -201,27 +201,102 @@ struct CardioStat: View {
   }
 }
 
+/// Pause / Resume and Finish.
+struct CardioControls: View {
+  let state: CardioActivityAttributes.ContentState
+  var body: some View {
+    HStack(spacing: 8) {
+      if state.paused {
+        Button(intent: CardioResumeIntent()) { CardioButtonLabel(title: "Resume", symbol: "play.fill", filled: true) }
+          .buttonStyle(.plain)
+      } else {
+        Button(intent: CardioPauseIntent()) { CardioButtonLabel(title: "Pause", symbol: "pause.fill", filled: true) }
+          .buttonStyle(.plain)
+      }
+      Button(intent: CardioFinishIntent()) { CardioButtonLabel(title: "Finish", symbol: "flag.checkered", filled: false) }
+        .buttonStyle(.plain)
+    }
+  }
+}
+
+struct CardioButtonLabel: View {
+  let title: String
+  let symbol: String
+  let filled: Bool
+  var body: some View {
+    Label(title, systemImage: symbol)
+      .font(.system(size: 14, weight: .semibold))
+      .foregroundColor(filled ? ink : .white)
+      .frame(maxWidth: .infinity, minHeight: 34)
+      .background(
+        RoundedRectangle(cornerRadius: 17)
+          .fill(filled ? lime : Color.white.opacity(0.14))
+      )
+  }
+}
+
+/// The water reminder inside the walk: total so far and two Drink amounts.
+struct CardioWaterRow: View {
+  let state: CardioActivityAttributes.ContentState
+  var body: some View {
+    HStack(spacing: 6) {
+      Image(systemName: "drop.fill").foregroundColor(cardioWater)
+      VStack(alignment: .leading, spacing: 0) {
+        Text("Time to drink water").font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
+        Text(state.waterText).font(.system(size: 11)).foregroundColor(muted).lineLimit(1)
+      }
+      Spacer(minLength: 4)
+      ForEach([state.glassMl, state.altMl], id: \.self) { ml in
+        Button(intent: CardioWaterIntent(ml: ml)) {
+          Text("+\(ml) ml")
+            .font(.system(size: 12, weight: .bold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 30)
+            .background(RoundedRectangle(cornerRadius: 15).fill(cardioWater))
+        }
+        .buttonStyle(.plain)
+      }
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 6)
+    .background(RoundedRectangle(cornerRadius: 12).fill(Color(red: 0.118, green: 0.227, blue: 0.373)))
+  }
+}
+
+private let cardioWater = Color(red: 0.231, green: 0.643, blue: 1.0) // #3BA4FF
+
 struct CardioLockScreenView: View {
   let state: CardioActivityAttributes.ContentState
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
+    // Lock screen Live Activities are at most 160 pt tall: with a water reminder, the
+    // numbers move into one line so the Drink buttons fit.
+    VStack(alignment: .leading, spacing: 8) {
       HStack {
         Image(systemName: cardioSymbol(state.kind)).foregroundColor(lime)
         Text(state.paused ? "\(state.kind) paused" : "\(state.kind) in progress")
           .font(.headline).foregroundColor(.white)
+          .lineLimit(1)
         Spacer()
         CardioClock(state: state)
           .font(.title3.monospacedDigit().weight(.semibold)).foregroundColor(lime)
           .multilineTextAlignment(.trailing)
           .frame(maxWidth: 110, alignment: .trailing)
       }
-      HStack(spacing: 8) {
-        CardioStat(value: "\(state.steps)", label: "steps")
-        CardioStat(value: state.km, label: "km")
-        CardioStat(value: "\(state.kcal)", label: "kcal")
+      if state.waterDue {
+        Text("\(state.steps) steps · \(state.km) km · \(state.kcal) kcal")
+          .font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundColor(muted)
+        CardioWaterRow(state: state)
+      } else {
+        HStack(spacing: 8) {
+          CardioStat(value: "\(state.steps)", label: "steps")
+          CardioStat(value: state.km, label: "km")
+          CardioStat(value: "\(state.kcal)", label: "kcal")
+        }
       }
+      CardioControls(state: state)
     }
-    .padding(16)
+    .padding(14)
   }
 }
 
@@ -246,10 +321,17 @@ struct CardioLiveActivityWidget: Widget {
             .padding(.trailing, 4)
         }
         DynamicIslandExpandedRegion(.bottom) {
-          HStack(spacing: 8) {
-            CardioStat(value: "\(s.steps)", label: "steps")
-            CardioStat(value: s.km, label: "km")
-            CardioStat(value: "\(s.kcal)", label: "kcal")
+          VStack(spacing: 8) {
+            if s.waterDue {
+              CardioWaterRow(state: s)
+            } else {
+              HStack(spacing: 8) {
+                CardioStat(value: "\(s.steps)", label: "steps")
+                CardioStat(value: s.km, label: "km")
+                CardioStat(value: "\(s.kcal)", label: "kcal")
+              }
+            }
+            CardioControls(state: s)
           }
           .padding(.horizontal, 4)
         }

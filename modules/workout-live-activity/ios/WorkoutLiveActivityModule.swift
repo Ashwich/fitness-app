@@ -21,8 +21,15 @@ public class WorkoutLiveActivityModule: Module {
 
     // MARK: Water bottle (Live Activity + "Drink" on reminders)
 
-    /// Save today's water and show / refresh the bottle. Glasses logged outside the app that
-    /// it hasn't read yet are added on top, so the bottle never goes backwards.
+    /// Save today's water (and the usual glass size) for the "Drink" buttons on the water
+    /// reminders. Glasses logged outside the app that it hasn't read yet are added on top.
+    /// Water is only shown when a reminder is due, so no bottle stays on the lock screen; one
+    /// left running by an older version is ended.
+    /// A bottle picture for one water reminder (file:// URL of a new PNG), or nil.
+    Function("waterBottleImage") { (ml: Int, goalMl: Int, glassMl: Int) -> String? in
+      WaterBottleImage.write(ml: ml, goalMl: goalMl, glassMl: glassMl)
+    }
+
     AsyncFunction("waterSync") { (json: String) async -> String in
       guard let data = json.data(using: .utf8),
             var state = try? JSONDecoder().decode(WaterState.self, from: data) else {
@@ -30,18 +37,10 @@ public class WorkoutLiveActivityModule: Module {
       }
       state.ml += WaterStore.pendingMl(on: state.date)
       WaterStore.save(state)
-      guard #available(iOS 16.2, *) else { return "unsupported" }
-      guard ActivityAuthorizationInfo().areActivitiesEnabled else { return "disabled" }
-      let content = ActivityContent(state: state.contentState(), staleDate: nil)
-      let running = Activity<WaterActivityAttributes>.activities
-      if running.isEmpty {
-        do {
-          _ = try Activity.request(attributes: WaterActivityAttributes(startedAt: Date()), content: content, pushType: nil)
-        } catch {
-          return "error: \(error.localizedDescription)"
+      if #available(iOS 16.2, *) {
+        for activity in Activity<WaterActivityAttributes>.activities {
+          await activity.end(nil, dismissalPolicy: .immediate)
         }
-      } else {
-        for activity in running { await activity.update(content) }
       }
       return "ok"
     }
@@ -105,6 +104,8 @@ public class WorkoutLiveActivityModule: Module {
     /// Start the walk / run Live Activity (or refresh it if one is already showing).
     AsyncFunction("cardioStart") { (json: String) async -> String in
       guard let cardio = LiveCardio.decode(json) else { return "invalid" }
+      _ = CardioLiveStore.takeActions()
+      CardioLiveStore.save(cardio)
       guard #available(iOS 16.2, *) else { return "unsupported" }
       guard ActivityAuthorizationInfo().areActivitiesEnabled else { return "disabled" }
       let content = ActivityContent(state: cardio.contentState(), staleDate: nil)
@@ -127,13 +128,22 @@ public class WorkoutLiveActivityModule: Module {
 
     AsyncFunction("cardioUpdate") { (json: String) async -> String in
       guard let cardio = LiveCardio.decode(json) else { return "invalid" }
+      // A button was pressed on the lock screen that the app hasn't read yet: don't undo it.
+      if CardioLiveStore.hasActions() { return "pending" }
+      CardioLiveStore.save(cardio)
       guard #available(iOS 16.2, *) else { return "unsupported" }
       let content = ActivityContent(state: cardio.contentState(), staleDate: nil)
       for activity in Activity<CardioActivityAttributes>.activities { await activity.update(content) }
       return "ok"
     }
 
+    /// Lock screen presses since the last call, comma-separated ("pause,water"), or "".
+    Function("cardioTakeAction") { () -> String in
+      CardioLiveStore.takeActions().joined(separator: ",")
+    }
+
     AsyncFunction("cardioEnd") { () async in
+      CardioLiveStore.clear()
       if #available(iOS 16.2, *) {
         for activity in Activity<CardioActivityAttributes>.activities {
           await activity.end(nil, dismissalPolicy: .immediate)

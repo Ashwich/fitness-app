@@ -73,7 +73,7 @@ function Grid({ list, onOpen, size = 92 }) {
   );
 }
 
-/** All badges: walk / run step totals and daily step-goal streaks. */
+/** All badges: steps in a single day and daily step-goal streaks. */
 export default function BadgesScreen({ navigation }) {
   const state = useBadges();
   const [open, setOpen] = useState(null);
@@ -90,14 +90,17 @@ export default function BadgesScreen({ navigation }) {
           <Txt style={styles.summarySmall}> / {list.length || 13} earned</Txt>
         </Txt>
         <Txt style={styles.summaryText}>
-          {fmt(state?.walked || 0)} steps walked and run · current streak {state?.current || 0}{' '}
+          Best day {fmt(state?.bestDay || 0)} steps · current streak {state?.current || 0}{' '}
           {state?.current === 1 ? 'day' : 'days'}
         </Txt>
+        {state?.since ? (
+          <Txt style={styles.summaryText}>Counting your steps since {dateLabel(`${state.since}T12:00:00`)}</Txt>
+        ) : null}
       </Card>
 
       <View style={{ gap: 6 }}>
-        <Txt style={styles.section}>Walk & run steps</Txt>
-        <Txt style={styles.sectionSub}>Total steps from the walks and runs you record in Fitsera.</Txt>
+        <Txt style={styles.section}>Steps</Txt>
+        <Txt style={styles.sectionSub}>Steps in a single day: your day's total, or the walks and runs you record that day.</Txt>
       </View>
       <Grid list={steps} onOpen={setOpen} />
 

@@ -5,13 +5,17 @@ const GOOGLE_IOS_URL_SCHEME =
 // to a reCAPTCHA web flow that returns to the app via this scheme (the "Encoded App ID",
 // GOOGLE_APP_ID with ':' → '-'). Without it the OTP is never sent.
 const FIREBASE_ENCODED_APP_ID = 'app-1-732410775120-ios-de07925c8f21b4e146b355';
+// AdMob app IDs (banner ad units are in src/config/ads.js). AdMob apps are per platform:
+// one for the Android app, one for the iOS app.
+const ADMOB_ANDROID_APP_ID = 'ca-app-pub-7810835129313859~9128009300';
+const ADMOB_IOS_APP_ID = 'ca-app-pub-7810835129313859~7556297941';
 
 export default {
   expo: {
     name: 'Fitsera',
     slug: 'fitsera-app',
     owner: 'fitsera',
-    version: '1.3.0',
+    version: '1.4.0',
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'light',
@@ -62,6 +66,8 @@ export default {
         'android.permission.health.READ_EXERCISE',
         // Phone step counter for live walk / run tracking.
         'android.permission.ACTIVITY_RECOGNITION',
+        // AdMob banner ads: Play requires this when the app declares it uses the advertising ID.
+        'com.google.android.gms.permission.AD_ID',
       ],
       // Google Play only allows reading the photo library for photo apps. Saving the share
       // card goes through MediaStore (no permission) and profile photos use the system
@@ -109,7 +115,7 @@ export default {
           savePhotosPermission: 'Fitsera saves your walk and run images to your photos when you tap Save.',
           // Same text as the photo picker (profile photo); Android saves without any photo
           // permission (see the blocked permissions below).
-          photosPermission: 'Fitsera opens your photos so you can choose a profile photo.',
+          photosPermission: 'Fitsera opens your photos so you can choose a profile photo or a background for your activity image.',
           isAccessMediaLocationEnabled: false,
         },
       ],
@@ -171,12 +177,22 @@ export default {
         'expo-image-picker',
         {
           cameraPermission: 'Fitsera uses the camera to scan your gym attendance QR code and to take a profile photo.',
-          photosPermission: 'Fitsera opens your photos so you can choose a profile photo.',
+          photosPermission: 'Fitsera opens your photos so you can choose a profile photo or a background for your activity image.',
           microphonePermission: false,
         },
       ],
       '@bacons/apple-targets',
       // iOS 27 won't launch an app without the UIScene life cycle.
+      [
+        // Banner ads (src/components/ads/AdBanner.jsx).
+        'react-native-google-mobile-ads',
+        {
+          androidAppId: ADMOB_ANDROID_APP_ID,
+          iosAppId: ADMOB_IOS_APP_ID,
+          // Google's ad network, so iPhone installs from ads can be measured.
+          skAdNetworkItems: ['cstr6suwn9.skadnetwork'],
+        },
+      ],
       './plugins/withSceneLifecycle',
       'expo-status-bar',
       [

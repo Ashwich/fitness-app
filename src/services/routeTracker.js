@@ -24,6 +24,7 @@ try {
 
 export const ROUTE_TASK = 'fitsera-route-task';
 const KEY = 'fitsera_route_v1';
+const HERE_KEY = 'fitsera_last_here_v1';
 const MAX_ACCURACY_M = 35; // ignore fixes worse than this
 const MIN_STEP_M = 4; // and points closer than this to the last one
 const MAX_SPEED = 12; // m/s, about 43 km/h: faster jumps are GPS glitches on foot
@@ -131,6 +132,7 @@ async function addFixes(locations) {
       if (d < MIN_STEP_M || d / dt > MAX_SPEED) continue;
     }
     seg.push(p);
+    rememberHere(p[0], p[1]);
     changed = true;
   }
   if (changed) {
@@ -272,7 +274,9 @@ export function watchHere(cb) {
       return;
     }
     const send = (l) => {
-      if (!stopped && l?.coords) cb([l.coords.latitude, l.coords.longitude, l.coords.accuracy || null]);
+      if (!l?.coords) return;
+      rememberHere(l.coords.latitude, l.coords.longitude);
+      if (!stopped) cb([l.coords.latitude, l.coords.longitude, l.coords.accuracy || null]);
     };
     Location.getLastKnownPositionAsync().then(send).catch(() => {});
     try {
@@ -291,6 +295,43 @@ export function watchHere(cb) {
   };
 }
 
+/* ------------------------------------------- last known spot (map opening) */
+
+let here = null;
+let hereSavedAt = 0;
+function rememberHere(lat, lng) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  here = [lat, lng];
+  // Written at most every 30 s; it only has to be roughly right.
+  if (Date.now() - hereSavedAt < 30000) return;
+  hereSavedAt = Date.now();
+  AsyncStorage.setItem(HERE_KEY, JSON.stringify(here)).catch(() => {});
+}
+
+/** The last place the phone was seen, [lat, lng] or null: maps open there (their city). */
+export async function lastHere() {
+  if (here) return here;
+  try {
+    const p = JSON.parse((await AsyncStorage.getItem(HERE_KEY)) || 'null');
+    if (Array.isArray(p) && p.length === 2) here = p;
+  } catch {
+    // Nothing saved yet.
+  }
+  if (!here && Location) {
+    // Only if location is already allowed: no prompt just for opening a map.
+    try {
+      const perm = await Location.getForegroundPermissionsAsync();
+      if (perm.status === 'granted') {
+        const l = await Location.getLastKnownPositionAsync();
+        if (l?.coords) rememberHere(l.coords.latitude, l.coords.longitude);
+      }
+    } catch {
+      // Unknown: the map starts zoomed out.
+    }
+  }
+  return here;
+}
+
 /** Where the person is now (for centring the map before any route exists). */
 export async function hereNow() {
   if (!Location || !(await askLocation())) return null;
@@ -298,6 +339,7 @@ export async function hereNow() {
     const l =
       (await Location.getLastKnownPositionAsync()) ||
       (await Location.getCurrentPositionAsync({ accuracy: Platform.OS === 'ios' ? Location.Accuracy.Balanced : Location.Accuracy.High }));
+    if (l) rememberHere(l.coords.latitude, l.coords.longitude);
     return l ? [l.coords.latitude, l.coords.longitude] : null;
   } catch {
     return null;

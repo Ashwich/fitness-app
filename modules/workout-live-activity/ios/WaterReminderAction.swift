@@ -3,8 +3,22 @@ import ExpoNotifications
 import UIKit
 import UserNotifications
 
-/// Identifier of the "Drink" button on water reminders (see src/services/notificationService.js).
+/// Buttons on water reminders (see src/services/notificationService.js):
+///   fitsera.water.drink        the person's usual glass
+///   fitsera.water.drink.500    a set amount in ml
+///   fitsera.water.custom       "Other amount": they type the ml
 let waterDrinkActionId = "fitsera.water.drink"
+let waterCustomActionId = "fitsera.water.custom"
+
+/// "300", "300 ml", "0.5 l" → millilitres (10 ml to 3 litres), else nil.
+func waterMl(from text: String) -> Int? {
+  let t = text.lowercased().replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
+  let digits = t.prefix { "0123456789.".contains($0) }
+  guard let v = Double(digits), v > 0 else { return nil }
+  let litres = t.contains("l") && !t.contains("ml")
+  let ml = Int((litres || v <= 5 ? v * 1000 : v).rounded())
+  return (10...3000).contains(ml) ? ml : nil
+}
 
 /**
  Handles "Drink" on a water reminder without opening the app: logs a glass, refreshes the
@@ -15,8 +29,22 @@ final class WaterReminderDelegate: NotificationDelegate {
   static let shared = WaterReminderDelegate()
 
   func didReceive(_ response: UNNotificationResponse, completionHandler: @escaping () -> Void) -> Bool {
-    guard response.actionIdentifier == waterDrinkActionId else { return false }
-    let state = WaterStore.drink()
+    let id = response.actionIdentifier
+    var ml: Int? = nil
+    if id == waterDrinkActionId {
+      ml = nil
+    } else if id.hasPrefix(waterDrinkActionId + ".") {
+      guard let v = Int(id.dropFirst(waterDrinkActionId.count + 1)), v > 0 else { return false }
+      ml = v
+    } else if id == waterCustomActionId {
+      // Nothing (or nonsense) typed: handled, nothing logged.
+      guard let text = (response as? UNTextInputNotificationResponse)?.userText,
+            let v = waterMl(from: text) else { return true }
+      ml = v
+    } else {
+      return false
+    }
+    let state = WaterStore.drink(ml: ml)
     if #available(iOS 16.2, *), let s = state {
       // Keep the process alive long enough to refresh the Live Activity.
       let bg = BackgroundTask()

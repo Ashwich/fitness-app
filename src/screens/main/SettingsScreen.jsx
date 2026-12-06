@@ -34,6 +34,7 @@ import { calorieGoalsOf, fmt, goalLabel, primaryGoalOf } from '../../utils/profi
 import { getReadableError } from '../../utils/apiError';
 import { rateApp } from '../../services/rateApp';
 import { checkForUpdate, currentVersion, openUpdate } from '../../services/appUpdate';
+import { adPrivacyChoicesNeeded, showAdPrivacyChoices } from '../../components/ads/AdBanner';
 
 async function checkUpdates() {
   try {
@@ -61,9 +62,12 @@ export default function SettingsScreen({ navigation }) {
   const [rem, setRem] = useState(null); // reminder prefs
   const [pickWorkoutTime, setPickWorkoutTime] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // EEA / UK users can change their ad consent here (required by AdMob for them).
+  const [adChoices, setAdChoices] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
+      adPrivacyChoicesNeeded().then(setAdChoices).catch(() => {});
       (async () => {
         const [p, s, w, n] = await Promise.all([
           fetchProfile().catch(() => null),
@@ -207,12 +211,8 @@ export default function SettingsScreen({ navigation }) {
               ) : null}
               {waterLiveSupported() ? (
                 <ListRow
-                  title="Water bottle"
-                  subtitle={
-                    Platform.OS === 'ios'
-                      ? 'On your lock screen with a Drink button'
-                      : 'Pinned in notifications with a Drink button'
-                  }
+                  title="Drink buttons"
+                  subtitle="Log water right from the reminder: your glass, a bottle or any amount"
                   right={
                     <Switch
                       value={rem.waterBottle !== false}
@@ -220,7 +220,7 @@ export default function SettingsScreen({ navigation }) {
                         await toggleReminder('waterBottle', v);
                         syncWaterLive();
                       }}
-                      label="Water bottle"
+                      label="Drink buttons on water reminders"
                     />
                   }
                 />
@@ -264,6 +264,9 @@ export default function SettingsScreen({ navigation }) {
                 }}
               />
             </>
+          ) : null}
+          {adChoices ? (
+            <ListRow title="Privacy choices for ads" subtitle="Change or withdraw your ad consent" chevron onPress={showAdPrivacyChoices} />
           ) : null}
           <ListRow
             title="Units"

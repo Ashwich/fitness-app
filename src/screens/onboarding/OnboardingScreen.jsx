@@ -206,23 +206,25 @@ export default function OnboardingScreen() {
     <>
       <Screen
         header={
-          <StepHeader
-            step={step}
-            total={TOTAL}
-            onBack={step > 1 ? back : undefined}
-          />
-        }
-        footer={
-          <View style={{ gap: 4 }}>
-            <Button
-              title={step === TOTAL ? 'Start using Fitsera' : 'Continue'}
-              onPress={next}
-              loading={saving}
+          <View>
+            <StepHeader
+              step={step}
+              total={TOTAL}
+              onBack={step > 1 ? back : undefined}
             />
-            {step === 1 ? <Button title="Sign out" variant="ghost" height={44} onPress={logout} /> : null}
+            {/* At the top, so it's always in reach (and never under the keyboard). */}
+            <View style={{ paddingHorizontal: 20, paddingTop: 10, paddingBottom: 4 }}>
+              <Button
+                title={step === TOTAL ? 'Start using Fitsera' : 'Continue'}
+                onPress={next}
+                loading={saving}
+                height={50}
+              />
+            </View>
           </View>
         }
       >
+        <ErrorBox message={error} />
         {step === 1 ? (
           <AboutYouForm
             value={state.about}
@@ -282,8 +284,7 @@ export default function OnboardingScreen() {
             />
           </>
         ) : null}
-        <ErrorBox message={error} />
-        {step === 1 ? <View style={{ height: 40 }} /> : null}
+        {step === 1 ? <Button title="Sign out" variant="ghost" height={44} onPress={logout} /> : null}
       </Screen>
     </>
   );

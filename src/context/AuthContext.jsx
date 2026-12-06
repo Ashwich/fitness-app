@@ -6,6 +6,7 @@ import {
   register as registerRequest,
   firebaseAuth as firebaseAuthRequest,
   devPhoneAuth as devPhoneAuthRequest,
+  verifyPhoneCode as verifyPhoneCodeRequest,
   linkPhone as linkPhoneRequest,
 } from '../api/services/authService';
 import { retryGymLink } from '../api/services/attendanceService';
@@ -269,6 +270,21 @@ export const AuthProvider = ({ children }) => {
     [applySession],
   );
 
+  /** Phone sign-in: the SMS code our server sent (MSG91) is checked there, then signs in. */
+  const loginWithPhoneCode = useCallback(
+    async (phone, otp) => {
+      try {
+        const response = await verifyPhoneCodeRequest(phone, otp);
+        const session = await applySession(response, { showGymWait: true });
+        return { success: true, ...session };
+      } catch (error) {
+        const data = error?.response?.data || {};
+        return { success: false, error: getReadableError(error), code: data.code || null };
+      }
+    },
+    [applySession],
+  );
+
   /** Expo Go / tunnel: phone only, no OTP */
   const loginWithDevPhone = useCallback(
     async (phone) => {
@@ -285,9 +301,9 @@ export const AuthProvider = ({ children }) => {
   );
 
   const linkPhoneForGym = useCallback(
-    async (phone, { idToken, merge } = {}) => {
+    async (phone, { phoneToken, idToken, merge } = {}) => {
       try {
-        const result = await linkPhoneRequest(phone, { idToken, merge });
+        const result = await linkPhoneRequest(phone, { phoneToken, idToken, merge });
         setUser((prev) => (prev ? { ...prev, phone: result?.phone || phone } : prev));
 
         const matches = Array.isArray(result?.gymMatches) ? result.gymMatches : [];
@@ -406,6 +422,7 @@ export const AuthProvider = ({ children }) => {
       gymMatches,
       login,
       loginWithFirebase,
+      loginWithPhoneCode,
       loginWithDevPhone,
       linkPhoneForGym,
       finishPhoneLink,
@@ -425,6 +442,7 @@ export const AuthProvider = ({ children }) => {
       initializing,
       login,
       loginWithFirebase,
+      loginWithPhoneCode,
       loginWithDevPhone,
       linkPhoneForGym,
       finishPhoneLink,

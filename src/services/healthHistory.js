@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiClient } from '../api/client';
 import { toLocalISODate } from '../utils/date';
 import {
+  getDailyMetric,
   getDailySteps,
   getHeartRateDay,
   getHrv,
@@ -64,7 +65,14 @@ async function readFromDevice(days) {
       sources: n.source ? n.source.split(', ') : undefined,
     }),
   );
-  // Heart rate range for the last few days (reading every sample is slow).
+  // Average heart rate for every day sent (so days the app wasn't opened are saved too).
+  const tomorrow = daysAgo(-1);
+  tomorrow.setHours(0, 0, 0, 0);
+  const hrStart = daysAgo(days - 1);
+  hrStart.setHours(0, 0, 0, 0);
+  const avgHr = await getDailyMetric('heartRate', hrStart, tomorrow).catch(() => null);
+  (avgHr || []).forEach((d) => d.value != null && put(d.date, { avgHr: d.value }));
+  // Lowest / highest for the last few days (reading every sample is slow).
   for (let i = 0; i < Math.min(days, 3); i += 1) {
     const day = daysAgo(i);
     const hr = await getHeartRateDay(day).catch(() => null);
@@ -106,6 +114,37 @@ export async function getHealthHistory(days = 90) {
   } catch {
     return [];
   }
+}
+
+const SAVED_FIELD = {
+  heartRate: 'avgHr',
+  restingHr: 'restingHr',
+  hrv: 'hrv',
+  spo2: 'spo2',
+  sleep: 'sleepMin',
+  steps: 'steps',
+};
+let savedCache = { at: 0, days: 0, list: [] };
+
+/**
+ * A metric's saved values from the account between two dates: { 'YYYY-MM-DD': value }.
+ * Fills the history pages for days the phone no longer has (Health Connect only shares
+ * about 30 days back, a watch was disconnected, a new phone...).
+ */
+export async function getSavedMetric(metric, start) {
+  const field = SAVED_FIELD[metric];
+  if (!field) return {};
+  const days = Math.min(730, Math.max(1, Math.ceil((Date.now() - start.getTime()) / 86400000) + 1));
+  // Switching between week / month / year shouldn't refetch every time.
+  if (!(savedCache.days >= days && Date.now() - savedCache.at < 60000)) {
+    savedCache = { at: Date.now(), days, list: await getHealthHistory(days) };
+  }
+  const out = {};
+  (savedCache.list || []).forEach((d) => {
+    const v = Number(d?.[field]);
+    if (d?.date && Number.isFinite(v) && v > 0) out[String(d.date).slice(0, 10)] = v;
+  });
+  return out;
 }
 
 /** The newest saved value of a field: { value, date } or null. */

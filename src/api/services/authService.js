@@ -181,13 +181,33 @@ export const devPhoneAuth = async (phone) => {
   return extractData(response);
 };
 
-/** After Google/email auth: attach phone for gym roster sync */
 /**
- * Add a phone to the signed-in account. `idToken` proves ownership (Firebase
- * phone OTP). `merge: true` folds an existing account with that number into this one.
+ * Phone sign-in by SMS code (MSG91, sent by our server). `resend`: "Resend code".
+ * Returns { phone, length, expiresInSec }.
  */
-export const linkPhone = async (phone, { idToken, merge } = {}) => {
-  const response = await apiClient.post('/me/phone', { phone, idToken, merge: merge === true });
+export const sendPhoneCode = async (phone, { resend = false } = {}) => {
+  const response = await apiClient.post('/auth/otp/send', { phone, resend: resend === true });
+  return extractData(response);
+};
+
+/** Check the code and sign in (a new account is made for a new number). */
+export const verifyPhoneCode = async (phone, otp) => {
+  const response = await apiClient.post('/auth/otp/verify', { phone, otp });
+  return extractData(response);
+};
+
+/** Signed in already, adding a number: check the code → { phone, phoneToken } for linkPhone. */
+export const verifyPhoneCodeForLink = async (phone, otp) => {
+  const response = await apiClient.post('/me/phone/verify', { phone, otp });
+  return extractData(response);
+};
+
+/**
+ * Add a phone to the signed-in account. `phoneToken` proves ownership (from
+ * verifyPhoneCodeForLink). `merge: true` folds an existing account with that number into this one.
+ */
+export const linkPhone = async (phone, { phoneToken, idToken, merge } = {}) => {
+  const response = await apiClient.post('/me/phone', { phone, phoneToken, idToken, merge: merge === true });
   return extractData(response);
 };
 

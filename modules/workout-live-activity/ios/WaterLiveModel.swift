@@ -90,12 +90,13 @@ enum WaterStore {
     drinks().filter { $0.date == date }.reduce(0) { $0 + $1.ml }
   }
 
-  /// One glass: counted on the bottle and queued for the app. A new day starts the bottle at 0.
+  /// One drink (`ml`, or the person's usual glass): counted on the bottle and queued for the
+  /// app. A new day starts the bottle at 0.
   @discardableResult
-  static func drink() -> WaterState? {
+  static func drink(ml: Int? = nil) -> WaterState? {
     let day = today()
     var state = load()
-    let glass = state?.glassMl ?? 250
+    let glass = max(1, ml ?? state?.glassMl ?? 250)
     if state != nil, state!.date != day {
       state!.date = day
       state!.ml = 0

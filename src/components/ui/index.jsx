@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
+import { AdBelowContext } from '../ads/adLayout';
 import { colors, FONT_FAMILY, radii } from '../../theme/opengym';
 import { Icon } from './Icon';
 
@@ -54,6 +55,36 @@ export function useKeyboardVisible() {
 }
 
 /**
+ * Android: room to leave at the bottom for the keyboard. With edge-to-edge (always on
+ * now) many phones don't shrink the window when the keyboard opens, some still do;
+ * measure how much the view already shrank and pad only the rest, so what's being
+ * typed is never under the keyboard. iOS returns 0 (handled by the scroll view / KAV).
+ * Put `onLayout` on a full-height view and `pad` as paddingBottom below the content.
+ */
+export function useKeyboardPad() {
+  const [kb, setKb] = useState(0);
+  const [restH, setRestH] = useState(0);
+  const [curH, setCurH] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const show = Keyboard.addListener('keyboardDidShow', (e) => setKb(e?.endCoordinates?.height || 0));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKb(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  const onLayout = (e) => {
+    const h = e.nativeEvent.layout.height;
+    setCurH(h);
+    // Portrait only, so the tallest height seen is the height without the keyboard.
+    setRestH((r) => Math.max(r, h));
+  };
+  const shrunk = restH && curH ? Math.max(0, restH - curH) : 0;
+  return { pad: kb ? Math.max(0, kb - shrunk) : 0, onLayout };
+}
+
+/**
  * Scrollable screen on the warm-neutral ground.
  * `tab` screens leave room for the bottom tab bar; `footer` pins a bar (e.g. Continue).
  * The footer stays at the bottom of the screen: it hides while the keyboard is up
@@ -73,17 +104,21 @@ export const Screen = ({
   edges = ['top'],
 }) => {
   const keyboard = useKeyboardVisible();
+  const kb = useKeyboardPad();
   // Inside the tabs the tab bar already sits above the phone's nav buttons; on other
   // screens leave room for them (3-button navigation / gesture bar).
   const insets = useSafeAreaInsets();
   const inTabs = useContext(BottomTabBarHeightContext) != null;
-  const bottomInset = inTabs || edges.includes('bottom') ? 0 : insets.bottom;
+  // The ad banner under the screen already keeps clear of them.
+  const adBelow = useContext(AdBelowContext);
+  const bottomInset = inTabs || adBelow || edges.includes('bottom') ? 0 : insets.bottom;
   return (
-    <SafeAreaView style={s.screen} edges={edges}>
+    <SafeAreaView style={s.screen} edges={edges} onLayout={kb.onLayout}>
       {header}
       {scroll ? (
         <ScrollView
-          style={s.fill}
+          // Android: shrink above the keyboard; the focused field then scrolls into view.
+          style={[s.fill, kb.pad ? { marginBottom: kb.pad } : null]}
           contentContainerStyle={[
             s.content,
             { paddingBottom: 32 + bottomInset },
@@ -104,7 +139,7 @@ export const Screen = ({
           {children}
         </ScrollView>
       ) : (
-        <View style={[s.fill, s.content, { paddingBottom: 32 + bottomInset }, contentStyle]}>{children}</View>
+        <View style={[s.fill, s.content, { paddingBottom: 32 + bottomInset + kb.pad }, contentStyle]}>{children}</View>
       )}
       {footer && !keyboard ? <View style={[s.footer, { bottom: 32 + bottomInset }]}>{footer}</View> : null}
     </SafeAreaView>

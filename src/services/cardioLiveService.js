@@ -2,7 +2,10 @@
  * Live walk / run tracking: time, steps, distance and calories, shown in the app and in a
  * notification while it runs (like the gym "workout in progress" notification).
  *
- *   Android  pinned notification, refreshed every few seconds, with Pause / Resume and Finish
+ *   Android  pinned notification (native, modules/workout-live-activity CardioLive.kt): the
+ *            clock ticks by itself, steps / km / kcal refresh every few seconds, Pause /
+ *            Resume work right there and Finish opens the walk screen. A water reminder
+ *            during the walk shows inside it (one notification, not two).
  *   iPhone   Live Activity on the lock screen and Dynamic Island; the clock ticks on its own,
  *            steps and calories refresh while the app is open
  *
@@ -94,9 +97,15 @@ export function snapshot() {
   const k = CARDIO_KINDS[session.kind] || CARDIO_KINDS.walk;
   const running = session.paused ? 0 : Date.now() - (session.segmentStart || Date.now());
   const elapsedSec = Math.max(0, Math.round((session.activeMs + running) / 1000));
-  const steps = Math.max(0, Math.round(session.steps + (session.paused ? 0 : liveSteps)));
+  let steps = Math.max(0, Math.round(session.steps + (session.paused ? 0 : liveSteps)));
   const kg = Number(session.bodyKg) || 70;
   const strideM = session.heightCm ? (Number(session.heightCm) / 100) * k.stride : k.stride * 1.7;
+  // The step sensor can miss steps (no permission, or the phone paused it with the screen
+  // off); once GPS has a real distance, the steps are never far below what it implies.
+  if (gpsMeters > 200) {
+    const est = Math.round(gpsMeters / strideM);
+    if (steps < est * 0.6) steps = est;
+  }
   const stepKm = (steps * strideM) / 1000;
   // The GPS route is the better distance once there is enough of it.
   const km = gpsMeters > 50 ? gpsMeters / 1000 : stepKm;
@@ -184,8 +193,59 @@ export function setCardioOpener(fn) {
   opener = fn;
 }
 
+/* Android: Pause / Resume / Finish pressed on the native notification. The press is kept
+   natively until read here, so it also works when the app was asleep or closed. */
+let nativeSub = null;
+function listenNative() {
+  if (nativeSub || Platform.OS !== 'android' || !LiveActivity?.addListener) return;
+  try {
+    nativeSub = LiveActivity.addListener('onCardio', () => {
+      takeCardioAction().catch(() => {});
+    });
+  } catch {
+    nativeSub = null;
+  }
+}
+
+/**
+ * Apply button presses from the walk / run notification (Android) or Live Activity
+ * (iPhone) that the app hasn't handled yet.
+ */
+let taking = false;
+export async function takeCardioAction() {
+  if (taking) return '';
+  let raw = '';
+  try {
+    raw = LiveActivity?.cardioTakeAction?.() || '';
+  } catch {
+    raw = '';
+  }
+  if (!raw) return '';
+  taking = true;
+  try {
+    for (const a of raw.split(',')) {
+      if (a === 'pause') await pauseCardio();
+      else if (a === 'resume') await resumeCardio();
+      // Finish is confirmed on the walk / run screen (the screen may still be mounting).
+      else if (a === 'open' || a === 'finish') setTimeout(() => opener?.(), 350);
+      else if (a === 'water' && session) {
+        // Water logged from the Live Activity: into the water log, and the row stays away
+        // until the next reminder.
+        session.waterAckAt = Date.now();
+        await save();
+        require('./waterLive').syncWaterLive();
+        await postNotification();
+      }
+    }
+  } finally {
+    taking = false;
+  }
+  return raw;
+}
+
 let ready = false;
 async function setupNotifications() {
+  listenNative();
   if (!N || ready) return;
   ready = true;
   try {
@@ -221,7 +281,11 @@ async function setupNotifications() {
   }
 }
 
+// Set when the native notification / Live Activity couldn't start (Live Activities
+// turned off for Fitsera, or notifications not allowed): the plain notification is used.
+let liveFailed = false;
 const liveActivityOn = () => {
+  if (liveFailed) return false;
   try {
     return Boolean(LiveActivity?.cardioStart && LiveActivity?.isSupported?.());
   } catch {
@@ -229,7 +293,44 @@ const liveActivityOn = () => {
   }
 };
 
-const toLive = (snap) =>
+const litresText = (ml) => String(Math.round(ml / 10) / 100);
+
+/**
+ * iPhone: is a water reminder due during this walk? (Android works this out natively.) A
+ * reminder time passed since the walk started, or since water was last logged from it,
+ * and today's goal isn't met yet. Shown in the walk's Live Activity with Drink buttons.
+ */
+async function waterForLive() {
+  if (Platform.OS !== 'ios' || !session) return {};
+  try {
+    const notif = require('./notificationService');
+    const prefs = await notif.getReminderPrefs();
+    const sizes = require('./waterLive').drinkSizes(prefs);
+    if (!(prefs.enabled && prefs.water && prefs.waterBottle !== false)) return { ...sizes, waterDue: false, waterText: '' };
+    const every = Math.max(2, Number(prefs.waterEveryHours) || 3);
+    const now = Date.now();
+    let last = 0;
+    for (let h = 9; h <= 19; h += every) {
+      const d = new Date();
+      d.setHours(h, 0, 0, 0);
+      if (d.getTime() <= now) last = d.getTime();
+    }
+    const { getTodayWaterIntake, getWaterGoal } = require('./waterIntakeService');
+    const [l, g] = await Promise.all([getTodayWaterIntake(), getWaterGoal()]);
+    const ml = Math.round((Number(l) || 0) * 1000);
+    const goalMl = Math.round((Number(g) || 3) * 1000);
+    const since = Math.max(session.startedAt || 0, session.waterAckAt || 0);
+    return {
+      ...sizes,
+      waterDue: last > since && ml < goalMl,
+      waterText: `${litresText(ml)} of ${litresText(goalMl)} L today`,
+    };
+  } catch {
+    return {};
+  }
+}
+
+const toLive = (snap, water = {}) =>
   JSON.stringify({
     kind: snap.label,
     // The lock screen clock runs from here, shifted so paused time doesn't count.
@@ -239,13 +340,16 @@ const toLive = (snap) =>
     km: snap.km.toFixed(2),
     kcal: snap.kcal,
     paused: snap.paused,
+    ...water,
   });
 
 async function postNotification() {
   const snap = snapshot();
   if (!snap.active) return;
   if (liveActivityOn()) {
-    await LiveActivity.cardioUpdate(toLive(snap)).catch(() => {});
+    const res = await LiveActivity.cardioUpdate(toLive(snap, await waterForLive())).catch(() => null);
+    // A button pressed on the lock screen comes first; the next refresh shows it.
+    if (res === 'pending') takeCardioAction().catch(() => {});
     return;
   }
   if (!N) return;
@@ -280,7 +384,12 @@ async function clearNotification() {
 function startLoops() {
   stopLoops();
   ticker = setInterval(() => {
-    if (Platform.OS === 'ios') refreshIosSteps();
+    if (Platform.OS === 'ios') {
+      refreshIosSteps();
+      // Pause / Resume / Drink pressed on the lock screen (the app runs in the background
+      // during a walk, for the route).
+      takeCardioAction().catch(() => {});
+    }
     emit();
   }, 1000);
   // Android shows the clock in the notification text, so refresh it often. The iPhone
@@ -300,6 +409,12 @@ function stopLoops() {
 export async function startCardio(kind, { bodyKg, heightCm } = {}) {
   if (session) return snapshot();
   await setupNotifications();
+  // The live notification needs notifications allowed (Android 13+ asks for it).
+  try {
+    await require('./notificationService').requestPermission();
+  } catch {
+    // Still tracks in the app.
+  }
   session = {
     kind: CARDIO_KINDS[kind] ? kind : 'walk',
     startedAt: Date.now(),
@@ -321,8 +436,17 @@ export async function startCardio(kind, { bodyKg, heightCm } = {}) {
     .catch(() => {});
   startLoops();
   const snap = snapshot();
-  if (liveActivityOn()) await LiveActivity.cardioStart(toLive(snap)).catch(() => {});
-  else await postNotification();
+  liveFailed = false;
+  if (liveActivityOn()) {
+    const res = await LiveActivity.cardioStart(toLive(snap)).catch(() => null);
+    // Couldn't show it: fall back to a plain notification so there is always one.
+    if (res !== 'ok') {
+      liveFailed = true;
+      await postNotification();
+    }
+  } else {
+    await postNotification();
+  }
   emit();
   return snap;
 }
@@ -422,7 +546,11 @@ export function restoreCardio() {
 }
 
 async function doRestore() {
-  if (session) return snapshot();
+  listenNative();
+  if (session) {
+    await takeCardioAction().catch(() => {});
+    return snapshot();
+  }
   try {
     const raw = await AsyncStorage.getItem(KEY);
     if (!raw) return snapshot();
@@ -452,6 +580,8 @@ async function doRestore() {
     }
     await postNotification();
     emit();
+    // A Pause / Resume / Finish pressed while the app was closed.
+    await takeCardioAction();
   } catch {
     /* nothing to restore */
   }

@@ -55,13 +55,15 @@ export default function CardioScreen({ navigation, route }) {
     };
   }, []);
 
-  // Live "you are here" dot while choosing walk / run (stops once a session starts).
-  const idle = !live.active && !summary;
+  // Live "you are here" dot while choosing walk / run, and at the start of one until the
+  // route has its first points (stops on the summary).
+  const showingSummary = Boolean(summary);
   useEffect(() => {
-    if (!idle) return undefined;
+    if (showingSummary) return undefined;
     setMe(undefined);
     return watchHere(setMe);
-  }, [idle, watchTry]);
+  }, [showingSummary, watchTry]);
+  const hasPath = path.some((seg) => seg.length > 0);
 
   const start = async () => {
     setBusy(true);
@@ -130,7 +132,7 @@ export default function CardioScreen({ navigation, route }) {
               <Txt style={styles.badgeText}>{live.paused ? 'Paused' : 'In progress'}</Txt>
             </View>
           </View>
-          <RouteMap route={path} center={here} live height={null} style={styles.map} />
+          <RouteMap route={path} center={here || me} me={hasPath ? null : me} live height={null} style={styles.map} />
           <View style={styles.tiles}>
             <StatTile label="Steps" value={live.steps.toLocaleString('en-IN')} />
             <StatTile label="Distance" value={live.km.toFixed(2)} unit="km" />

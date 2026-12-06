@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Polyline } from 'react-native-svg';
-import { Button, Field, PillButton, Txt } from '../ui';
+import { Button, Field, PillButton, Segmented, Txt, useKeyboardPad } from '../ui';
 import { colors, radii } from '../../theme/opengym';
-import { kgToLb, lbToKg } from '../../services/unitsService';
+import { kgToLb, lbToKg, setUnits } from '../../services/unitsService';
 import { deleteWeight, logWeight, weightOn } from '../../api/services/weightService';
 import { getReadableError } from '../../utils/apiError';
 
@@ -113,6 +113,8 @@ export default function WeightCard({ log, iso, isToday, units, onChange, onOpen 
 }
 
 export function WeightSheet({ visible, iso, units, initialKg, canDelete, onClose, onSaved }) {
+  // Android: keep the sheet (and what's typed) above the keyboard.
+  const kbPad = useKeyboardPad();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -122,7 +124,9 @@ export function WeightSheet({ visible, iso, units, initialKg, canDelete, onClose
       setText(initialKg ? String(show(initialKg, units)) : '');
       setError('');
     }
-  }, [visible, initialKg, units]);
+    // Not on a units switch: the sheet converts what was typed itself.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, initialKg]);
 
   const save = async () => {
     const n = parseFloat(text.replace(',', '.'));
@@ -159,10 +163,32 @@ export function WeightSheet({ visible, iso, units, initialKg, canDelete, onClose
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView
+        style={{ flex: 1, paddingBottom: kbPad.pad }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        onLayout={kbPad.onLayout}
+      >
         <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
         <View style={styles.sheet}>
-          <Txt style={styles.sheetTitle}>Weight · {shortDate(iso)}</Txt>
+          <View style={styles.sheetHead}>
+            <Txt style={styles.sheetTitle}>Weight · {shortDate(iso)}</Txt>
+            <Segmented
+              size="sm"
+              inset
+              value={unitOf(units)}
+              onChange={(u) => {
+                if (u === unitOf(units)) return;
+                // Keep what was typed: convert it to the other unit.
+                const n = parseFloat(text.replace(',', '.'));
+                if (n > 0) setText(String(u === 'lb' ? kgToLb(n) : lbToKg(n)));
+                setUnits(u === 'lb' ? 'imperial' : 'metric');
+              }}
+              options={[
+                { value: 'kg', label: 'kg' },
+                { value: 'lb', label: 'lbs' },
+              ]}
+            />
+          </View>
           <Field
             label={`Weight (${unitOf(units)})`}
             value={text}
@@ -199,5 +225,6 @@ const styles = StyleSheet.create({
     paddingBottom: 36,
     gap: 12,
   },
-  sheetTitle: { fontSize: 17, fontWeight: '600', textAlign: 'center' },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  sheetTitle: { fontSize: 17, fontWeight: '600' },
 });

@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
-import { Alert, Dimensions, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Dimensions, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { captureRef } from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
 import WorkoutLiveNative from '../../../modules/workout-live-activity';
-import { Button, Icon, Switch, Txt } from '../ui';
+import { Button, Icon, Txt } from '../ui';
 import { colors } from '../../theme/opengym';
 import { ROUTE_GREEN } from './RouteMap';
 import { clock } from '../../services/cardioLiveService';
@@ -18,12 +18,19 @@ try {
   MediaLibrary = null;
 }
 
-const CARD_W = 300;
-const CARD_H = 450; // 2:3 — sits well on an Instagram story or post
+export const CARD_W = 300;
+export const CARD_H = 450; // 2:3 — sits well on an Instagram story or post
 const PATH_BOX = { x: 28, y: 36, w: CARD_W - 56, h: 230 };
-const LIME = '#D4F25A';
-const INK = '#111111';
-const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
+export const LIME = '#D4F25A';
+export const INK = '#111111';
+export const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
+
+let ImagePicker = null;
+try {
+  ImagePicker = require('expo-image-picker');
+} catch {
+  ImagePicker = null;
+}
 
 /** The route as an SVG path scaled into a box (keeps its real shape). */
 export function routePath(route, box = PATH_BOX) {
@@ -86,8 +93,8 @@ function Route({ route, box, color, width = 6, dots = true, startColor, endColor
   );
 }
 
-/** Text with a soft shadow when it sits on a photo (transparent export). */
-function T({ s, glass, style, children, ...rest }) {
+/** Text with a soft shadow when it sits on the person's photo. */
+export function T({ s, glass, style, children, ...rest }) {
   return (
     <Txt style={[glass && styles.shadow, style, s]} {...rest}>
       {children}
@@ -99,7 +106,7 @@ function T({ s, glass, style, children, ...rest }) {
 
 /**
  * Each style gets the numbers (m) and a palette (c), and lays them out in its own way.
- * `glass` = transparent export: no background, white text with a shadow.
+ * `glass` = on the person's own photo: no card background, white text with a shadow.
  */
 const STYLES = [
   {
@@ -359,33 +366,50 @@ const STYLES = [
     id: 'tiles',
     name: 'Tiles',
     render: ({ a, m, c, glass }) => {
-      const tile = (bg, border) => [styles.tile, { backgroundColor: glass ? 'rgba(0,0,0,0.35)' : bg }, glass && { borderWidth: 1.5, borderColor: border || 'rgba(255,255,255,0.7)' }];
+      const tile = (bg, border) => [
+        styles.tile,
+        { backgroundColor: glass ? 'rgba(0,0,0,0.35)' : bg },
+        glass && { borderWidth: 1.5, borderColor: border || 'rgba(255,255,255,0.7)' },
+      ];
       const ink = (x) => (glass ? '#FFFFFF' : x);
+      // Each number shrinks to fit its tile, so long times (1:02:03) and big step counts show in full.
+      const Value = ({ color, children, size = 26 }) => (
+        <T glass={glass} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={{ color, fontSize: size, fontWeight: '800', letterSpacing: -0.5 }}>
+          {children}
+        </T>
+      );
       return (
         <View style={[styles.fill, { backgroundColor: c.bg, padding: 14, gap: 10 }]}>
-          <View style={[tile(INK), { height: 200 }]}>
-            <Route route={a.route} kind={a.kind} box={{ x: 20, y: 16, w: 232, h: 150 }} color={LIME} width={5} startColor="#FFFFFF" endColor="#FFFFFF" />
-            <T glass={glass} style={{ position: 'absolute', left: 16, bottom: 10, color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>{m.label} · {m.date}</T>
+          <View style={[tile(INK), { height: 168 }]}>
+            <Route route={a.route} kind={a.kind} box={{ x: 20, y: 14, w: 232, h: 120 }} color={LIME} width={5} startColor="#FFFFFF" endColor="#FFFFFF" />
+            <T glass={glass} numberOfLines={1} style={{ position: 'absolute', left: 16, right: 16, bottom: 10, color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+              {m.label} · {m.date}
+            </T>
           </View>
           <View style={{ flexDirection: 'row', gap: 10, flex: 1 }}>
             <View style={[tile(LIME, LIME), { flex: 1 }]}>
               <T glass={glass} style={[styles.label, { color: ink('rgba(17,17,17,0.6)') }]}>Distance</T>
-              <T glass={glass} style={{ color: ink(INK), fontSize: 34, fontWeight: '800', letterSpacing: -1 }}>{m.km}</T>
-              <T glass={glass} style={{ color: ink(INK), fontSize: 13, fontWeight: '700' }}>km</T>
+              <Value color={ink(INK)} size={30}>
+                {m.km}
+                <T glass={glass} style={{ fontSize: 14, fontWeight: '700' }}> km</T>
+              </Value>
             </View>
             <View style={[tile('#FFFFFF'), { flex: 1 }]}>
               <T glass={glass} style={[styles.label, { color: ink(colors.label2) }]}>Time</T>
-              <T glass={glass} style={{ color: ink(INK), fontSize: 28, fontWeight: '800', letterSpacing: -1 }}>{m.time}</T>
+              <Value color={ink(INK)}>{m.time}</Value>
             </View>
           </View>
           <View style={{ flexDirection: 'row', gap: 10, flex: 1 }}>
             <View style={[tile('#FFFFFF'), { flex: 1 }]}>
               <T glass={glass} style={[styles.label, { color: ink(colors.label2) }]}>Calories</T>
-              <T glass={glass} style={{ color: ink(INK), fontSize: 26, fontWeight: '800' }}>{m.kcal}</T>
+              <Value color={ink(INK)}>
+                {m.kcal}
+                <T glass={glass} style={{ fontSize: 13, fontWeight: '700' }}> kcal</T>
+              </Value>
             </View>
             <View style={[tile(INK), { flex: 1 }]}>
               <T glass={glass} style={[styles.label, { color: glass ? '#FFFFFF' : 'rgba(255,255,255,0.6)' }]}>{m.steps ? 'Steps' : 'Pace'}</T>
-              <T glass={glass} style={{ color: '#FFFFFF', fontSize: 26, fontWeight: '800' }}>{m.steps || m.pace || '—'}</T>
+              <Value color="#FFFFFF">{m.steps || m.pace || '—'}</Value>
             </View>
           </View>
         </View>
@@ -394,7 +418,7 @@ const STYLES = [
   },
 ];
 
-function Brand({ c, glass, style }) {
+export function Brand({ c, glass, style }) {
   return (
     <T glass={glass} style={[{ position: 'absolute', color: c.accent, fontSize: 13, fontWeight: '800', letterSpacing: 2 }, style]}>
       FITSERA
@@ -413,22 +437,37 @@ function Footer({ m, c, glass }) {
   );
 }
 
-/** Default palette: dark card, or white-on-photo for the transparent export. */
-const palette = (style, glass) =>
+/** Default palette: dark card, or white type for a card on the person's photo. */
+export const palette = (style, glass) =>
   style.palette
     ? style.palette(glass)
     : glass
       ? { bg: 'transparent', text: '#FFFFFF', sub: 'rgba(255,255,255,0.88)', accent: LIME, route: '#FFFFFF', track: 'rgba(255,255,255,0.35)', chip: 'rgba(0,0,0,0.45)', chipText: '#FFFFFF' }
       : { bg: INK, text: '#FFFFFF', sub: colors.inkMuted, accent: LIME, route: ROUTE_GREEN, track: 'rgba(255,255,255,0.12)', chip: '#262626', chipText: '#FFFFFF' };
 
+/** The person's photo behind the card, slightly darkened so white type reads on it. */
+function PhotoBg({ uri }) {
+  if (!uri) return null;
+  return (
+    <>
+      <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.28)' }]} />
+    </>
+  );
+}
+
 /** Small preview of a style for the picker (the real card, scaled down). */
-function Thumb({ style, a, m, on, glass, onPress }) {
+function Thumb({ style, a, m, on, photo, onPress }) {
   const s = 0.2;
+  const glass = Boolean(photo);
   return (
     <Pressable onPress={onPress} style={{ alignItems: 'center', gap: 6 }} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`${style.name} style`}>
-      <View style={[styles.thumb, on && styles.thumbOn, glass && styles.checker]}>
+      <View style={[styles.thumb, on && styles.thumbOn]}>
         <View style={{ width: CARD_W, height: CARD_H, transform: [{ scale: s }], position: 'absolute', left: (CARD_W * s - CARD_W) / 2, top: (CARD_H * s - CARD_H) / 2 }}>
-          <View style={styles.card}>{style.render({ a, m, c: palette(style, glass), glass })}</View>
+          <View style={styles.card}>
+            <PhotoBg uri={photo} />
+            {style.render({ a, m, c: palette(style, glass), glass })}
+          </View>
         </View>
       </View>
       <Txt style={[styles.thumbName, on && { color: colors.label, fontWeight: '700' }]}>{style.name}</Txt>
@@ -437,34 +476,46 @@ function Thumb({ style, a, m, on, glass, onPress }) {
 }
 
 /**
- * Share a finished walk / run in one of ten styles. Every style also exports with a
- * transparent background (white type with a shadow) to put on your own photo or story.
+ * Pick a card style, optionally put it on your own photo from the gallery, then save it
+ * to the gallery or share it. Used for walks / runs and for the day's steps.
+ *
+ * templates  [{ id, name, render({ a, m, c, glass }), palette?(glass) }]
+ * a, m       the raw data and the display strings each template reads
  */
-export default function ShareRouteSheet({ visible, onClose, activity }) {
+export function ShareCardSheet({ visible, onClose, templates, a, m, title = 'Share or save', dialogTitle = 'Share' }) {
   const cardRef = useRef(null);
-  const [styleId, setStyleId] = useState('classic');
-  const [glass, setGlass] = useState(false);
+  const [styleId, setStyleId] = useState(templates[0]?.id);
+  const [photo, setPhoto] = useState(null);
   const [busy, setBusy] = useState(null);
-  if (!activity) return null;
 
-  const a = activity;
-  const m = {
-    km: (a.km || 0).toFixed(2),
-    time: clock(a.elapsedSec || 0),
-    kcal: String(a.kcal || 0),
-    steps: a.steps ? a.steps.toLocaleString('en-IN') : null,
-    pace: paceOf(a.paceSec),
-    label: a.label || (a.kind === 'run' ? 'Run' : 'Walk'),
-    date: a.startedAt ? new Date(a.startedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '',
-  };
-  const style = STYLES.find((x) => x.id === styleId) || STYLES[0];
+  const glass = Boolean(photo);
+  const style = templates.find((x) => x.id === styleId) || templates[0];
   const c = palette(style, glass);
 
   // Fit the preview on short phones (the saved image is always full size).
   const winH = Dimensions.get('window').height;
-  const scale = Math.max(0.6, Math.min(1, (winH - 380) / CARD_H));
+  const scale = Math.max(0.55, Math.min(1, (winH - 400) / CARD_H));
 
   const capture = () => captureRef(cardRef, { format: 'png', quality: 1, result: 'tmpfile', width: 1080, height: 1620 });
+
+  const pickPhoto = async () => {
+    if (!ImagePicker?.launchImageLibraryAsync) {
+      Alert.alert('Update Fitsera', 'Adding your own photo needs the latest Fitsera app from the store.');
+      return;
+    }
+    try {
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaType ? ['images'] : ImagePicker.MediaTypeOptions?.Images || 'images',
+        allowsEditing: true,
+        aspect: [2, 3],
+        quality: 0.9,
+      });
+      const uri = !res?.canceled && res?.assets?.[0]?.uri;
+      if (uri) setPhoto(uri);
+    } catch (e) {
+      Alert.alert('Could not open your photos', e?.message || 'Please try again.');
+    }
+  };
 
   const save = async () => {
     // Android: straight into Pictures/Fitsera (no photos permission needed).
@@ -499,7 +550,7 @@ export default function ShareRouteSheet({ visible, onClose, activity }) {
       }
       const uri = await capture();
       await MediaLibrary.saveToLibraryAsync(uri.startsWith('file://') ? uri : `file://${uri}`);
-      Alert.alert('Saved', glass ? 'The transparent image is in your photos.' : 'The image is in your photos.');
+      Alert.alert('Saved', 'The image is in your photos.');
     } catch (e) {
       Alert.alert('Could not save', e?.message || 'Please try again.');
     } finally {
@@ -515,7 +566,7 @@ export default function ShareRouteSheet({ visible, onClose, activity }) {
         Alert.alert('Sharing not available', 'This phone can’t share images from apps.');
         return;
       }
-      await Sharing.shareAsync(uri, { mimeType: 'image/png', UTI: 'public.png', dialogTitle: 'Share your activity' });
+      await Sharing.shareAsync(uri, { mimeType: 'image/png', UTI: 'public.png', dialogTitle });
     } catch (e) {
       Alert.alert('Could not share', e?.message || 'Please try again.');
     } finally {
@@ -527,32 +578,51 @@ export default function ShareRouteSheet({ visible, onClose, activity }) {
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
       <View style={styles.sheet}>
-        <Txt style={styles.title}>Share or save</Txt>
-        {/* Checkerboard behind transparent exports so the see-through parts show. */}
+        <View style={styles.header}>
+          <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Back" style={styles.backBtn}>
+            <Icon name="back" size={20} />
+          </Pressable>
+          <Txt style={styles.title}>{title}</Txt>
+          <View style={styles.backBtn} />
+        </View>
         <View style={{ width: CARD_W * scale, height: CARD_H * scale, alignSelf: 'center' }}>
           <View
             style={[
               styles.preview,
-              glass && styles.checker,
               { transform: [{ scale }], position: 'absolute', left: (CARD_W * scale - CARD_W) / 2, top: (CARD_H * scale - CARD_H) / 2 },
             ]}
           >
             <View ref={cardRef} collapsable={false} style={[styles.card, { backgroundColor: 'transparent' }]}>
+              <PhotoBg uri={photo} />
               {style.render({ a, m, c, glass })}
             </View>
           </View>
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.picker}>
-          {STYLES.map((x) => (
-            <Thumb key={x.id} style={x} a={a} m={m} glass={glass} on={x.id === styleId} onPress={() => setStyleId(x.id)} />
+          {templates.map((x) => (
+            <Thumb key={x.id} style={x} a={a} m={m} photo={photo} on={x.id === style.id} onPress={() => setStyleId(x.id)} />
           ))}
         </ScrollView>
-        <View style={styles.glassRow}>
+        <View style={styles.photoRow}>
+          {photo ? (
+            <Image source={{ uri: photo }} style={styles.photoThumb} />
+          ) : (
+            <View style={[styles.photoThumb, styles.photoEmpty]}>
+              <Icon name="camera" size={18} />
+            </View>
+          )}
           <View style={{ flex: 1 }}>
-            <Txt style={styles.glassTitle}>Transparent background</Txt>
-            <Txt style={styles.hint}>Put it on your own photo or story</Txt>
+            <Txt style={styles.photoTitle}>{photo ? 'Your photo' : 'Add your photo'}</Txt>
+            <Txt style={styles.hint}>{photo ? 'Your stats sit on top of it' : 'Put the card on a photo from your gallery'}</Txt>
           </View>
-          <Switch value={glass} onChange={setGlass} label="Transparent background" />
+          {photo ? (
+            <Pressable onPress={() => setPhoto(null)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Remove photo" style={styles.photoBtn}>
+              <Icon name="close" size={16} />
+            </Pressable>
+          ) : null}
+          <Pressable onPress={pickPhoto} accessibilityRole="button" style={[styles.photoBtn, styles.photoPick]}>
+            <Txt style={styles.photoPickText}>{photo ? 'Change' : 'Choose'}</Txt>
+          </Pressable>
         </View>
         <View style={styles.actions}>
           <Button title="Save image" icon="download" variant="secondary" style={{ flex: 1 }} loading={busy === 'save'} disabled={Boolean(busy)} onPress={save} />
@@ -563,12 +633,31 @@ export default function ShareRouteSheet({ visible, onClose, activity }) {
   );
 }
 
-const styles = StyleSheet.create({
+/** Share a finished walk / run in one of ten styles, on a plain card or your own photo. */
+export default function ShareRouteSheet({ visible, onClose, activity }) {
+  if (!activity) return null;
+  const a = activity;
+  const m = {
+    km: (a.km || 0).toFixed(2),
+    time: clock(a.elapsedSec || 0),
+    kcal: String(a.kcal || 0),
+    steps: a.steps ? a.steps.toLocaleString('en-IN') : null,
+    pace: paceOf(a.paceSec),
+    label: a.label || (a.kind === 'run' ? 'Run' : 'Walk'),
+    date: a.startedAt ? new Date(a.startedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '',
+  };
+  return (
+    <ShareCardSheet visible={visible} onClose={onClose} templates={STYLES} a={a} m={m} dialogTitle="Share your activity" />
+  );
+}
+
+export const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: colors.overlay },
   sheet: { backgroundColor: colors.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 18, paddingBottom: 34, gap: 12 },
-  title: { fontSize: 17, fontWeight: '600', textAlign: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  backBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
+  title: { flex: 1, fontSize: 17, fontWeight: '600', textAlign: 'center' },
   preview: { width: CARD_W, height: CARD_H, borderRadius: 22, overflow: 'hidden' },
-  checker: { backgroundColor: '#8E8E88' },
   card: { width: CARD_W, height: CARD_H, borderRadius: 22, overflow: 'hidden' },
   fill: { width: CARD_W, height: CARD_H },
   shadow: { textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
@@ -585,8 +674,13 @@ const styles = StyleSheet.create({
   thumb: { width: CARD_W * 0.2, height: CARD_H * 0.2, borderRadius: 10, overflow: 'hidden', borderWidth: 2, borderColor: 'transparent' },
   thumbOn: { borderColor: colors.ink },
   thumbName: { fontSize: 11, color: colors.label2 },
-  glassRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.surface, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10 },
-  glassTitle: { fontSize: 15, fontWeight: '600' },
+  photoRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.surface, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10 },
+  photoThumb: { width: 40, height: 40, borderRadius: 10 },
+  photoEmpty: { backgroundColor: colors.surface2, alignItems: 'center', justifyContent: 'center' },
+  photoTitle: { fontSize: 15, fontWeight: '600' },
+  photoBtn: { height: 36, minWidth: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface2 },
+  photoPick: { paddingHorizontal: 14, backgroundColor: colors.ink },
+  photoPickText: { fontSize: 14, fontWeight: '600', color: colors.onInk },
   actions: { flexDirection: 'row', gap: 10 },
   hint: { fontSize: 12, color: colors.label3 },
 });

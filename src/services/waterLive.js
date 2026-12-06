@@ -3,18 +3,26 @@ import Native from '../../modules/workout-live-activity';
 import { toLocalISODate } from '../utils/date';
 
 /**
- * The water bottle outside the app, so a glass can be logged without opening Fitsera:
- *  - Android: a pinned notification (dark card, bottle filling up, "Drink 250 ml") that pops
- *    up at each water reminder time.
- *  - iPhone: a Live Activity on the lock screen / Dynamic Island with the same bottle and
- *    button, plus a "Drink" button on the water reminder notifications.
+ * Logging water from the reminder, without opening Fitsera. It only shows when a water
+ * reminder is due (never just because the app was opened):
+ *  - Android: the reminder is a card with the bottle filling up and buttons for the usual
+ *    glass, a second amount, and "Other amount" to type any amount. During a walk / run it
+ *    joins the walk notification instead of showing a second one.
+ *  - iPhone: the reminder notification has the same buttons (hold or swipe down on it).
  *
- * Glasses logged there wait in native storage; every sync takes them into the app's water
- * log first, then sends today's total to the bottle. The native side (modules/
+ * Drinks logged there wait in native storage; every sync takes them into the app's water
+ * log first, then sends today's total and the drink sizes over. The native side (modules/
  * workout-live-activity) only exists in builds made after this was added.
  */
 
-export const GLASS_ML = 250;
+export const DEFAULT_GLASS_ML = 250;
+export const GLASS_SIZES = { min: 50, max: 1000, step: 50 };
+
+/** The two Drink buttons: the person's usual glass, and a second amount (a bottle, or less). */
+export function drinkSizes(prefs) {
+  const glass = Math.min(GLASS_SIZES.max, Math.max(GLASS_SIZES.min, Number(prefs?.waterGlassMl) || DEFAULT_GLASS_ML));
+  return { glassMl: glass, altMl: glass < 500 ? 500 : 250 };
+}
 
 export const waterLiveSupported = () => typeof Native?.waterSync === 'function';
 
@@ -112,5 +120,5 @@ async function run() {
     Platform.OS === 'android' && prefs.enabled && prefs.water && (await notif.hasPermission())
       ? notif.waterReminderTimes(prefs, ml >= goalMl)
       : [];
-  await Native.waterSync(JSON.stringify({ date: toLocalISODate(), ml, goalMl, glassMl: GLASS_ML, remindAt }));
+  await Native.waterSync(JSON.stringify({ date: toLocalISODate(), ml, goalMl, ...drinkSizes(prefs), remindAt }));
 }

@@ -54,8 +54,10 @@ const DEFAULT_PREFS = {
   enabled: true, // master switch
   water: true,
   waterEveryHours: 3,
-  // Water bottle with a "Drink" button outside the app (see waterLive.js).
+  // Drink buttons on the water reminder, to log without opening the app (see waterLive.js).
   waterBottle: true,
+  // The usual glass in ml (the first Drink button and the quick add in Hydration).
+  waterGlassMl: 250,
   meals: true,
   workout: true,
   workoutHour: 18,
@@ -204,6 +206,8 @@ const dayAt = (offset, hour, minute) => {
 async function todayStatus() {
   const meals = new Set();
   let waterDone = false;
+  let waterMl = 0;
+  let goalMl = 3000;
   try {
     const { getDiaryEntry } = require('../api/services/diaryService');
     const { toLocalISODate } = require('../utils/date');
@@ -226,16 +230,23 @@ async function todayStatus() {
     const { getTodayWaterIntake, getWaterGoal } = require('./waterIntakeService');
     const [drunk, goal] = await Promise.all([getTodayWaterIntake(), getWaterGoal()]);
     waterDone = Number(goal) > 0 && Number(drunk) >= Number(goal);
+    waterMl = Math.round((Number(drunk) || 0) * 1000);
+    goalMl = Math.round((Number(goal) || 3) * 1000);
   } catch {
     /* remind as usual */
   }
-  return { meals, waterDone };
+  return { meals, waterDone, waterMl, goalMl };
 }
 
-// "Drink" button on iPhone water reminders: logs a glass without opening the app (handled
+// Drink buttons on iPhone water reminders: log water without opening the app (handled
 // natively in modules/workout-live-activity/ios/WaterReminderAction.swift).
-const WATER_CATEGORY = 'fitsera-water';
+//   fitsera.water.drink         the usual glass
+//   fitsera.water.drink.<ml>    a second amount
+//   fitsera.water.custom        "Other amount": they type the ml
+// v2: the category's buttons changed (iOS caches a category by id).
+const WATER_CATEGORY = 'fitsera-water-v2';
 const WATER_DRINK_ACTION = 'fitsera.water.drink';
+const WATER_CUSTOM_ACTION = 'fitsera.water.custom';
 
 const bottleOn = (prefs) => {
   if (prefs.waterBottle === false) return false;
@@ -245,6 +256,25 @@ const bottleOn = (prefs) => {
     return false;
   }
 };
+
+/**
+ * iPhone: the bottle picture on a water reminder, filled to the level it will be at (today:
+ * what's drunk so far; later days: empty). Drawn natively (WaterBottleImage.swift); the left
+ * square is the banner's thumbnail. [] on builds without it.
+ */
+function bottleAttachment(ml, goalMl, prefs) {
+  try {
+    const Native = require('../../modules/workout-live-activity').default;
+    if (typeof Native?.waterBottleImage !== 'function') return [];
+    const { glassMl } = require('./waterLive').drinkSizes(prefs);
+    const url = Native.waterBottleImage(Math.round(ml), Math.round(goalMl), glassMl);
+    return url
+      ? [{ identifier: 'bottle', url, typeHint: 'public.png', thumbnailClipArea: { x: 0, y: 0, width: 0.5, height: 1 } }]
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 /** Water reminder times (ms) for the next few days: every few hours from 9:00 to 19:00. */
 export function waterReminderTimes(prefs, waterDoneToday = false) {
@@ -278,9 +308,12 @@ function plan(prefs, status) {
           content: {
             title: 'Time for some water 💧',
             body: drinkButton
-              ? 'Hold or swipe down and tap Drink to log a glass.'
+              ? 'Hold or swipe down to log how much you drank.'
               : 'A glass now keeps you on track for your daily goal.',
             ...(drinkButton ? { categoryIdentifier: WATER_CATEGORY } : {}),
+            ...(Platform.OS === 'ios'
+              ? { attachments: bottleAttachment(day === 0 ? status.waterMl || 0 : 0, status.goalMl || 3000, prefs) }
+              : {}),
           },
           trigger: at(when),
         });
@@ -330,8 +363,16 @@ export async function syncReminders({ prompt = false } = {}) {
     if (!granted || !prefs.enabled) return { granted, scheduled: 0 };
     if (prompt) askForPopupsOnce();
     if (Platform.OS === 'ios' && bottleOn(prefs)) {
+      const { glassMl, altMl } = require('./waterLive').drinkSizes(prefs);
       await N.setNotificationCategoryAsync(WATER_CATEGORY, [
-        { identifier: WATER_DRINK_ACTION, buttonTitle: 'Drink 250 ml 💧', options: { opensAppToForeground: false } },
+        { identifier: WATER_DRINK_ACTION, buttonTitle: `Drink ${glassMl} ml 💧`, options: { opensAppToForeground: false } },
+        { identifier: `${WATER_DRINK_ACTION}.${altMl}`, buttonTitle: `Drink ${altMl} ml`, options: { opensAppToForeground: false } },
+        {
+          identifier: WATER_CUSTOM_ACTION,
+          buttonTitle: 'Other amount…',
+          textInput: { submitButtonTitle: 'Log', placeholder: 'ml, e.g. 300' },
+          options: { opensAppToForeground: false },
+        },
       ]).catch(() => {});
     }
     const items = plan(prefs, await todayStatus());

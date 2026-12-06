@@ -173,12 +173,18 @@ struct CardioActivityAttributes: ActivityAttributes {
     var km: String
     var kcal: Int
     var paused: Bool
+    // A water reminder came during the walk: shown in the same Live Activity, with two
+    // Drink amounts (one place on the lock screen, not two).
+    var waterDue: Bool
+    var waterText: String
+    var glassMl: Int
+    var altMl: Int
   }
 
   var startedAt: Date
 }
 
-/** The walk / run as the app sends it. */
+/** The walk / run as the app sends it (the water fields are optional for older calls). */
 struct LiveCardio: Codable {
   var kind: String
   var timerStart: Double
@@ -187,6 +193,10 @@ struct LiveCardio: Codable {
   var km: String
   var kcal: Int
   var paused: Bool
+  var waterDue: Bool?
+  var waterText: String?
+  var glassMl: Int?
+  var altMl: Int?
 
   @available(iOS 16.1, *)
   func contentState() -> CardioActivityAttributes.ContentState {
@@ -197,12 +207,95 @@ struct LiveCardio: Codable {
       steps: steps,
       km: km,
       kcal: kcal,
-      paused: paused
+      paused: paused,
+      waterDue: waterDue ?? false,
+      waterText: waterText ?? "",
+      glassMl: glassMl ?? 250,
+      altMl: altMl ?? 500
     )
   }
 
   static func decode(_ json: String) -> LiveCardio? {
     guard let data = json.data(using: .utf8) else { return nil }
     return try? JSONDecoder().decode(LiveCardio.self, from: data)
+  }
+}
+
+let cardioLiveStateKey = "cardioLive.state"
+let cardioLiveActionsKey = "cardioLive.actions"
+
+/**
+ The walk / run as last shown, and buttons pressed on the Live Activity that the app hasn't
+ handled yet ("pause", "resume", "finish", "water"). The buttons run in the app's process,
+ so the app's own UserDefaults are shared.
+ */
+enum CardioLiveStore {
+  static var defaults: UserDefaults { UserDefaults.standard }
+
+  static func load() -> LiveCardio? {
+    guard let s = defaults.string(forKey: cardioLiveStateKey) else { return nil }
+    return LiveCardio.decode(s)
+  }
+
+  static func save(_ c: LiveCardio) {
+    guard let data = try? JSONEncoder().encode(c), let str = String(data: data, encoding: .utf8) else { return }
+    defaults.set(str, forKey: cardioLiveStateKey)
+  }
+
+  static func clear() {
+    defaults.removeObject(forKey: cardioLiveStateKey)
+    defaults.removeObject(forKey: cardioLiveActionsKey)
+  }
+
+  static func addAction(_ a: String) {
+    var list = defaults.stringArray(forKey: cardioLiveActionsKey) ?? []
+    list.append(a)
+    defaults.set(list, forKey: cardioLiveActionsKey)
+  }
+
+  static func hasActions() -> Bool {
+    !(defaults.stringArray(forKey: cardioLiveActionsKey) ?? []).isEmpty
+  }
+
+  /// The waiting button presses, oldest first (and forget them).
+  static func takeActions() -> [String] {
+    let list = defaults.stringArray(forKey: cardioLiveActionsKey) ?? []
+    defaults.removeObject(forKey: cardioLiveActionsKey)
+    return list
+  }
+
+  @available(iOS 16.2, *)
+  static func push(_ c: LiveCardio) async {
+    let content = ActivityContent(state: c.contentState(), staleDate: nil)
+    for activity in Activity<CardioActivityAttributes>.activities {
+      await activity.update(content)
+    }
+  }
+
+  /// Pause / Resume on the lock screen: the clock stops or restarts at once.
+  static func setPaused(_ pause: Bool) async {
+    guard var c = load() else { return }
+    let now = Date().timeIntervalSince1970 * 1000
+    if pause && !c.paused {
+      c.elapsedSec = max(0, Int((now - c.timerStart) / 1000))
+      c.paused = true
+    } else if !pause && c.paused {
+      c.timerStart = now - Double(c.elapsedSec) * 1000
+      c.paused = false
+    } else {
+      return
+    }
+    save(c)
+    addAction(pause ? "pause" : "resume")
+    if #available(iOS 16.2, *) { await push(c) }
+  }
+
+  /// Water logged from the walk's Live Activity: the reminder row goes away.
+  static func waterDone() async {
+    guard var c = load() else { return }
+    c.waterDue = false
+    save(c)
+    addAction("water")
+    if #available(iOS 16.2, *) { await push(c) }
   }
 }

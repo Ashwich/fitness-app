@@ -1,8 +1,9 @@
 import { useCallback, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   Card,
+  Icon,
   IconTile,
   ListCard,
   ListRow,
@@ -20,6 +21,7 @@ import { dayTitle, useSelectedDay } from '../../context/SelectedDayContext';
 import { calorieGoalsOf, fmt, primaryGoalOf, todayLabel } from '../../utils/profileTargets';
 import { getFasting, hm, hoursOf, planById, suggestFastingFor } from '../../services/fastingService';
 import DayBar from '../../components/home/DayBar';
+import EditFoodSheet from '../../components/nutrition/EditFoodSheet';
 
 const MEALS = [
   { key: 'breakfast', label: 'Breakfast' },
@@ -31,6 +33,20 @@ const MEALS = [
 const MACRO_COLORS = [colors.ink, colors.label2, '#B5B5AE'];
 
 const itemName = (i) => i?.foodName || i?.name || 'Food';
+/** Meal items as an array (older entries can come back as a JSON string). */
+const itemsOf = (v) => {
+  if (Array.isArray(v)) return v;
+  if (typeof v === 'string') {
+    try {
+      const x = JSON.parse(v);
+      return Array.isArray(x) ? x : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+};
+const amountText = (i) => i?.servingText || (Number(i?.amount) > 0 ? `${Math.round(i.amount)} g` : '');
 const mealKcal = (items) => (items || []).reduce((t, i) => t + (parseFloat(i?.calories) || 0), 0);
 
 export default function EatScreen({ navigation }) {
@@ -40,6 +56,9 @@ export default function EatScreen({ navigation }) {
   const [diet, setDiet] = useState(null);
   const [fasting, setFasting] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
+  // Edit mode: every logged food shows, tap one to change its amount or remove it.
+  const [editing, setEditing] = useState(false);
+  const [editItem, setEditItem] = useState(null); // { item, meal, label }
 
   const load = useCallback(async () => {
     const [p, e, d, f] = await Promise.all([
@@ -93,7 +112,14 @@ export default function EatScreen({ navigation }) {
       <PageTitle
         eyebrow={isToday ? todayLabel() : dayTitle(day)}
         title="Eat"
-        action={<RoundButton icon="book" label="Food diary" onPress={() => openDiary()} />}
+        action={
+          <RoundButton
+            icon={editing ? 'check' : 'edit'}
+            label={editing ? 'Done editing meals' : 'Edit logged meals'}
+            bg={editing ? colors.lime : undefined}
+            onPress={() => setEditing((x) => !x)}
+          />
+        }
       />
 
       {!isToday ? <DayBar /> : null}
@@ -140,10 +166,48 @@ export default function EatScreen({ navigation }) {
         </View>
       </Card>
 
-      <Section title="Meals">
+      <Section title={editing ? 'Edit meals' : 'Meals'}>
+        {editing ? (
+          <ListCard>
+            {MEALS.map((meal, i) => {
+              const items = itemsOf(entry?.[meal.key]);
+              const lastMeal = i === MEALS.length - 1;
+              return (
+                <View key={meal.key} style={[styles.editMeal, !lastMeal && styles.editMealLine]}>
+                  <Txt style={styles.editMealTitle}>{meal.label}</Txt>
+                  {items.length ? (
+                    items.map((it, k) => (
+                      <Pressable
+                        key={it.id || it.foodId || k}
+                        onPress={() => setEditItem({ item: it, meal: meal.key, label: meal.label })}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Edit ${itemName(it)}`}
+                        style={({ pressed }) => [styles.editRow, pressed && { opacity: 0.6 }]}
+                      >
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Txt style={styles.editName} numberOfLines={1}>
+                            {itemName(it)}
+                          </Txt>
+                          <Txt style={styles.caption13}>
+                            {[amountText(it), `${Math.round(parseFloat(it.calories) || 0)} kcal`].filter(Boolean).join(' · ')}
+                          </Txt>
+                        </View>
+                        <View style={styles.editBtn}>
+                          <Icon name="edit" size={16} />
+                        </View>
+                      </Pressable>
+                    ))
+                  ) : (
+                    <Txt style={styles.caption13}>Nothing logged</Txt>
+                  )}
+                </View>
+              );
+            })}
+          </ListCard>
+        ) : (
         <ListCard>
           {MEALS.map((meal, i) => {
-            const items = entry?.[meal.key] || [];
+            const items = itemsOf(entry?.[meal.key]);
             const kcal = mealKcal(items);
             const last = i === MEALS.length - 1;
             if (!items.length) {
@@ -182,7 +246,21 @@ export default function EatScreen({ navigation }) {
             );
           })}
         </ListCard>
+        )}
       </Section>
+
+      <EditFoodSheet
+        visible={Boolean(editItem)}
+        item={editItem?.item}
+        meal={editItem?.meal}
+        mealLabel={editItem?.label}
+        date={iso}
+        onClose={() => setEditItem(null)}
+        onChanged={() => {
+          setEditItem(null);
+          load();
+        }}
+      />
 
       {fasting && suggestFastingFor(primaryGoalOf(profile), fasting) ? (
         <Card tone="lime" padding={18} style={{ gap: 8 }} onPress={() => navigation.navigate('Fasting')}>
@@ -259,6 +337,12 @@ const styles = StyleSheet.create({
   macroValue: { fontSize: 17, fontWeight: '600' },
   macroGoal: { fontSize: 13, fontWeight: '500', color: colors.label2 },
   mealKcal: { fontSize: 15, fontWeight: '600' },
+  editMeal: { paddingHorizontal: 16, paddingVertical: 12, gap: 8 },
+  editMealLine: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.surface3 },
+  editMealTitle: { fontSize: 13, fontWeight: '700', color: colors.label2, textTransform: 'uppercase', letterSpacing: 0.6 },
+  editRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
+  editName: { fontSize: 15, fontWeight: '600' },
+  editBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.surface2, alignItems: 'center', justifyContent: 'center' },
   suggestTitle: { fontSize: 16, fontWeight: '700', color: colors.onLime },
   suggestText: { fontSize: 14, lineHeight: 20, color: colors.onLime },
   suggestLink: { fontSize: 14, fontWeight: '700', color: colors.onLime },
