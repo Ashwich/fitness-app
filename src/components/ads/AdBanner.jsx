@@ -25,7 +25,10 @@ export function startAds() {
   if (!starting) {
     starting = (async () => {
       try {
-        await Ads.AdsConsent.gatherConsent().catch(() => null);
+        // After the permission prompts, never on top of one (see promptQueue.js).
+        await require('../../services/promptQueue')
+          .runPrompt(() => Ads.AdsConsent.gatherConsent())
+          .catch(() => null);
       } catch {
         // Consent is only required in some regions; ads still start.
       }

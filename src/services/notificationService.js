@@ -160,9 +160,11 @@ export async function requestPermission() {
     const current = await N.getPermissionsAsync();
     if (current.status === 'granted') return true;
     if (!current.canAskAgain) return false;
-    const { status } = await N.requestPermissionsAsync({
-      ios: { allowAlert: true, allowSound: true, allowBadge: false },
-    });
+    const { status } = await require('./promptQueue').runPrompt(() =>
+      N.requestPermissionsAsync({
+        ios: { allowAlert: true, allowSound: true, allowBadge: false },
+      }),
+    );
     return status === 'granted';
   } catch (e) {
     console.log('[Notifications] permission request failed:', e?.message);

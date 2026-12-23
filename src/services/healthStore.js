@@ -24,6 +24,8 @@ const HC_PLAY_STORE =
 
 /* ------------------------------------------------------------ native modules */
 
+import { runPrompt } from './promptQueue';
+
 let HC = null; // react-native-health-connect
 let HK = null; // react-native-health (AppleHealthKit)
 try {
@@ -172,14 +174,15 @@ export async function connect() {
   if (Platform.OS === 'android') {
     if (!(await ensureHc())) return false;
     try {
-      await HC.requestPermission(HC_READ.map((recordType) => ({ accessType: 'read', recordType })));
+      await runPrompt(() => HC.requestPermission(HC_READ.map((recordType) => ({ accessType: 'read', recordType }))));
     } catch (e) {
       console.log('[HealthStore] permission request failed:', e?.message);
     }
     return (await refreshHcGrants()).size > 0;
   }
   if (Platform.OS === 'ios' && HK) {
-    hkInitialized = await initHk(hkPermissions());
+    // One permission sheet at a time (see promptQueue.js); no answer → not connected.
+    hkInitialized = await runPrompt(() => initHk(hkPermissions())).catch(() => false);
     if (hkInitialized) await AsyncStorage.setItem(IOS_CONNECTED_KEY, '1').catch(() => {});
     return hkInitialized;
   }

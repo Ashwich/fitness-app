@@ -110,6 +110,42 @@ export async function signInWithGoogle() {
   };
 }
 
+/**
+ * Sign in with Apple (iPhone / iPad) → Firebase credential → ID token for /auth/firebase.
+ * Asks only for name and email; Apple lets the person hide their email (a private relay
+ * address is shared instead). A random nonce ties Apple's answer to this request.
+ */
+export async function isAppleSignInAvailable() {
+  if (Platform.OS !== 'ios') return false;
+  try {
+    return await require('expo-apple-authentication').isAvailableAsync();
+  } catch {
+    return false;
+  }
+}
+
+export async function signInWithApple() {
+  const auth = getAuth();
+  const Apple = require('expo-apple-authentication');
+  const Crypto = require('expo-crypto');
+  const rawNonce = Array.from(Crypto.getRandomBytes(32), (b) => b.toString(16).padStart(2, '0')).join('');
+  const hashed = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, rawNonce);
+  const apple = await Apple.signInAsync({
+    requestedScopes: [Apple.AppleAuthenticationScope.FULL_NAME, Apple.AppleAuthenticationScope.EMAIL],
+    nonce: hashed,
+  });
+  if (!apple?.identityToken) throw new Error('Apple sign-in did not return a token');
+  const credential = auth.AppleAuthProvider.credential(apple.identityToken, rawNonce);
+  const userCred = await auth().signInWithCredential(credential);
+  // Apple gives the name only the first time: keep it on the Firebase account.
+  const name = [apple.fullName?.givenName, apple.fullName?.familyName].filter(Boolean).join(' ');
+  if (name && !userCred.user.displayName) {
+    await userCred.user.updateProfile({ displayName: name }).catch(() => {});
+  }
+  const firebaseIdToken = await userCred.user.getIdToken(true);
+  return { idToken: firebaseIdToken, user: userCred.user, provider: 'apple.com', name };
+}
+
 export async function signInWithEmail(email, password) {
   const auth = getAuth();
   const userCred = await auth().signInWithEmailAndPassword(

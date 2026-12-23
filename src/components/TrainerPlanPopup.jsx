@@ -4,6 +4,7 @@ import { Button, Icon, Txt } from './ui';
 import { colors } from '../theme/opengym';
 import { useAuth } from '../context/AuthContext';
 import { isCelebrating } from './badges/BadgeCelebration';
+import { promptsIdle } from '../services/promptQueue';
 import { checkTrainerInbox, markPopped, markRead, applyTrainerDietTargets } from '../services/trainerInbox';
 import { getReadableError } from '../utils/apiError';
 
@@ -65,7 +66,7 @@ export default function TrainerPlanPopup({ navigation }) {
     if (!fresh.length) return;
     // Wait for a badge celebration to close first.
     const show = () => {
-      if (isCelebrating()) {
+      if (isCelebrating() || !promptsIdle()) {
         retry.current = setTimeout(show, 1500);
         return;
       }

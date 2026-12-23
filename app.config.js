@@ -23,6 +23,8 @@ export default {
     ios: {
       supportsTablet: true,
       bundleIdentifier: 'com.fitsera.app',
+      // Sign in with Apple (App Review 4.8: needed next to Google sign-in).
+      usesAppleSignIn: true,
       googleServicesFile: './GoogleService-Info.plist',
       infoPlist: {
         NSHealthShareUsageDescription:
@@ -89,6 +91,7 @@ export default {
     plugins: [
       '@react-native-firebase/app',
       '@react-native-firebase/auth',
+      'expo-apple-authentication',
       [
         '@react-native-google-signin/google-signin',
         {

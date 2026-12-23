@@ -4,6 +4,7 @@ import { Button, Txt } from '../ui';
 import { colors } from '../../theme/opengym';
 import { useAuth } from '../../context/AuthContext';
 import BadgeMedal from './BadgeMedal';
+import { whenPromptsIdle } from '../../services/promptQueue';
 import { checkBadges, emitBadgesChange, markCelebrated, onBadgeCheckRequest } from '../../services/badges';
 
 const { width: W, height: H } = Dimensions.get('window');
@@ -87,7 +88,10 @@ export default function BadgeCelebration({ onOpenBadges }) {
       emitBadgesChange();
       // Badges stay "to celebrate" until this is closed, so one that couldn't be shown last
       // time (another popup was open) comes back here.
-      if (fresh.length) setQueue((q) => (q.length ? q : fresh));
+      if (!fresh.length) return;
+      // Never on top of a permission sheet (iPad: two at once can freeze the screen).
+      await whenPromptsIdle();
+      setQueue((q) => (q.length ? q : fresh));
     },
     [userId],
   );

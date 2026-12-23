@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useAuth } from '../../context/AuthContext';
 import {
+  isAppleSignInAvailable,
   isFirebaseNativeReady,
+  signInWithApple,
   signInWithGoogle,
   normalizePhoneToE164,
   formatFirebaseAuthError,
@@ -12,6 +14,16 @@ import { sendPhoneCode } from '../../api/services/authService';
 import { getReadableError } from '../../utils/apiError';
 import { Button, ErrorBox, Heading, Screen, TopBar, Txt } from '../ui';
 import { colors, FONT_FAMILY } from '../../theme/opengym';
+
+// Sign in with Apple's button (iPhone / iPad only; not in Expo Go).
+let AppleButton = null;
+if (Platform.OS === 'ios') {
+  try {
+    AppleButton = require('expo-apple-authentication');
+  } catch {
+    AppleButton = null;
+  }
+}
 
 const GoogleG = () => (
   <Svg width={20} height={20} viewBox="0 0 48 48">
@@ -45,6 +57,10 @@ export default function FirebaseAuthButtons({ onExit }) {
   const [loading, setLoading] = useState(null); // 'google' | 'phone' | 'code' | 'resend'
   const [error, setError] = useState('');
   const [wait, setWait] = useState(0); // seconds until "Resend code" works
+  const [appleOk, setAppleOk] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === 'ios') isAppleSignInAvailable().then(setAppleOk);
+  }, []);
 
   const firebaseReady = isFirebaseNativeReady();
   const sendingRef = useRef(false);
@@ -128,6 +144,29 @@ export default function FirebaseAuthButtons({ onExit }) {
     }
   };
 
+  // Sign in with Apple: name and email only, and the email can be kept private.
+  const apple = async () => {
+    setLoading('apple');
+    setError('');
+    try {
+      if (!firebaseReady) {
+        setError('Sign in with Apple needs the installed app.');
+        return;
+      }
+      const { idToken } = await signInWithApple();
+      // Like Google, it then offers to link a phone number (optional, "Skip for now").
+      const result = await loginWithFirebase(idToken, { fromGoogle: true });
+      if (!result.success) setError(result.error || 'Could not sign in');
+    } catch (err) {
+      // Closing Apple's sheet isn't an error.
+      if (err?.code !== 'ERR_REQUEST_CANCELED' && err?.code !== 'ERR_CANCELED') {
+        setError(formatFirebaseAuthError(err) || getReadableError(err));
+      }
+    } finally {
+      setLoading(null);
+    }
+  };
+
   const back = step === 'choose' ? onExit : () => go(step === 'code' ? 'phone' : 'choose');
 
   return (
@@ -136,6 +175,22 @@ export default function FirebaseAuthButtons({ onExit }) {
         <>
           <Heading title="Sign in" subtitle="New or returning — it's the same step." />
           <View style={styles.stack}>
+            {appleOk && AppleButton ? (
+              loading === 'apple' ? (
+                <View style={styles.appleBtn}>
+                  <ActivityIndicator color="#FFFFFF" />
+                </View>
+              ) : (
+                // Apple's own button (App Review expects it to look like this).
+                <AppleButton.AppleAuthenticationButton
+                  buttonType={AppleButton.AppleAuthenticationButtonType.SIGN_IN}
+                  buttonStyle={AppleButton.AppleAuthenticationButtonStyle.BLACK}
+                  cornerRadius={18}
+                  style={styles.appleNative}
+                  onPress={() => !loading && apple()}
+                />
+              )
+            ) : null}
             <Button title="Continue with phone" onPress={() => go('phone')} />
             <Pressable
               onPress={google}
@@ -247,6 +302,16 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   googleText: { fontSize: 16, fontWeight: '600' },
+  appleBtn: {
+    height: 56,
+    borderRadius: 18,
+    backgroundColor: '#000000',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  appleNative: { height: 56, width: '100%' },
   phoneField: {
     flexDirection: 'row',
     alignItems: 'center',
