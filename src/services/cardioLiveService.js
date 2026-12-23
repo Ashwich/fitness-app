@@ -13,7 +13,8 @@
  * exact count between two times (works after the app was in the background); on Android
  * the live step counter is added up while the session runs.
  */
-import { activeKcal, stepKcal } from '../utils/burn';
+import { activeKcal, cycleKcal, stepKcal } from '../utils/burn';
+import { analyzeRoute } from './cardioAnalysis';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { isRunningInExpoGo } from 'expo';
@@ -46,7 +47,24 @@ const CHANNEL = 'workout-live-v2';
 export const CARDIO_KINDS = {
   walk: { label: 'Walk', icon: 'walk', met: 3.5, perStep: 1, stride: 0.414 },
   run: { label: 'Run', icon: 'run', met: 9.8, perStep: 1.35, stride: 0.65 },
+  // Rides have no steps: distance is from GPS only.
+  cycle: { label: 'Ride', icon: 'cycle', met: 7.5, perStep: 0, stride: 0, noSteps: true },
 };
+
+/** Distance goals to pick before a walk / run (a custom km is also allowed). */
+export const RACE_TARGETS = [
+  { id: '5k', km: 5, label: '5K' },
+  { id: '10k', km: 10, label: '10K' },
+  { id: 'half', km: 21.0975, label: 'Half marathon' },
+  { id: 'full', km: 42.195, label: 'Marathon' },
+];
+/** Distance goals for a ride. */
+export const RIDE_TARGETS = [
+  { id: 'r10', km: 10, label: '10 km' },
+  { id: 'r25', km: 25, label: '25 km' },
+  { id: 'r50', km: 50, label: '50 km' },
+  { id: 'r100', km: 100, label: '100 km' },
+];
 
 let N = null;
 if (!isRunningInExpoGo()) {
@@ -91,14 +109,31 @@ const emit = () => {
 
 const save = () => AsyncStorage.setItem(KEY, JSON.stringify(session)).catch(() => {});
 
-/** Numbers for display: { active, kind, paused, elapsedSec, steps, km, kcal }. */
+/** Numbers for display: { active, kind, paused, elapsedSec, steps, km, kcal, target }. */
 export function snapshot() {
   if (!session) return { active: false };
   const k = CARDIO_KINDS[session.kind] || CARDIO_KINDS.walk;
   const running = session.paused ? 0 : Date.now() - (session.segmentStart || Date.now());
   const elapsedSec = Math.max(0, Math.round((session.activeMs + running) / 1000));
-  let steps = Math.max(0, Math.round(session.steps + (session.paused ? 0 : liveSteps)));
   const kg = Number(session.bodyKg) || 70;
+  if (k.noSteps) {
+    const km = gpsMeters / 1000;
+    return withTarget({
+      active: true,
+      kind: session.kind,
+      label: k.label,
+      paused: Boolean(session.paused),
+      startedAt: session.startedAt,
+      elapsedSec,
+      steps: 0,
+      km: Math.round(km * 100) / 100,
+      kcal: Math.round(cycleKcal({ km, sec: elapsedSec, kg })),
+      gps: gpsOn,
+      paceSec: km > 0.05 ? Math.round(elapsedSec / km) : null,
+      kmh: elapsedSec > 0 ? Math.round((km / (elapsedSec / 3600)) * 10) / 10 : 0,
+    });
+  }
+  let steps = Math.max(0, Math.round(session.steps + (session.paused ? 0 : liveSteps)));
   const strideM = session.heightCm ? (Number(session.heightCm) / 100) * k.stride : k.stride * 1.7;
   // The step sensor can miss steps (no permission, or the phone paused it with the screen
   // off); once GPS has a real distance, the steps are never far below what it implies.
@@ -112,7 +147,7 @@ export function snapshot() {
   // Active calories from how far and how fast you actually went: nothing while standing
   // still, more per minute the faster you move (see utils/burn.js).
   const kcal = activeKcal({ km, sec: elapsedSec, kg });
-  return {
+  return withTarget({
     active: true,
     kind: session.kind,
     label: k.label,
@@ -125,7 +160,42 @@ export function snapshot() {
     gps: gpsOn,
     // min per km, once there is a real distance
     paceSec: km > 0.05 ? Math.round(elapsedSec / km) : null,
+  });
+}
+
+/** Adds the distance goal and how far along it is. */
+function withTarget(snap) {
+  const t = session?.target;
+  if (!t?.km) return snap;
+  return {
+    ...snap,
+    target: t,
+    targetLeftKm: Math.max(0, Math.round((t.km - snap.km) * 100) / 100),
+    targetProgress: Math.min(1, snap.km / t.km),
+    targetDoneSec: session.targetDoneSec || null,
   };
+}
+
+/** The goal distance was just reached: remember when, and say so in a notification. */
+async function checkTarget(snap) {
+  if (!session?.target?.km || session.targetDoneSec || !snap?.active) return;
+  if (snap.km < session.target.km * 0.99) return;
+  session.targetDoneSec = snap.elapsedSec;
+  await save();
+  if (!N) return;
+  try {
+    await N.scheduleNotificationAsync({
+      content: {
+        title: `${session.target.label} done in ${clock(snap.elapsedSec)}!`,
+        body: 'Goal reached. Keep going or finish to save it and get your badge.',
+        data: { kind: 'cardio-goal' },
+        sound: true,
+      },
+      trigger: Platform.OS === 'android' ? { channelId: 'reminders-v2' } : null,
+    });
+  } catch {
+    // The screen shows it too.
+  }
 }
 
 export const clock = (sec) => {
@@ -151,6 +221,7 @@ async function stepsBetween(from, to) {
 async function startSteps() {
   stopSteps();
   liveSteps = 0;
+  if (CARDIO_KINDS[session?.kind]?.noSteps) return;
   try {
     if (!(await Pedometer.isAvailableAsync())) return;
     const perm = await Pedometer.getPermissionsAsync().catch(() => null);
@@ -391,6 +462,7 @@ function startLoops() {
       takeCardioAction().catch(() => {});
     }
     emit();
+    if (session?.target && !session.targetDoneSec) checkTarget(snapshot()).catch(() => {});
   }, 1000);
   // Android shows the clock in the notification text, so refresh it often. The iPhone
   // Live Activity ticks by itself; only steps / calories need pushing.
@@ -406,7 +478,10 @@ function stopLoops() {
 
 /* -------------------------------------------------------------- actions */
 
-export async function startCardio(kind, { bodyKg, heightCm } = {}) {
+/**
+ * target  optional distance goal { km, label, custom } (5K, half marathon, your own km…)
+ */
+export async function startCardio(kind, { bodyKg, heightCm, target } = {}) {
   if (session) return snapshot();
   await setupNotifications();
   // The live notification needs notifications allowed (Android 13+ asks for it).
@@ -424,11 +499,16 @@ export async function startCardio(kind, { bodyKg, heightCm } = {}) {
     paused: false,
     activeMs: 0,
     steps: 0,
+    target:
+      Number(target?.km) > 0
+        ? { km: Number(target.km), label: String(target.label || `${target.km} km`), custom: Boolean(target.custom) }
+        : null,
+    targetDoneSec: null,
   };
   await save();
   await startSteps();
   gpsMeters = 0;
-  startRoute()
+  startRoute(session.kind)
     .then((ok) => {
       gpsOn = ok;
       emit();
@@ -492,13 +572,31 @@ export async function finishCardio() {
   const kind = session.kind;
   const bodyKg = session.bodyKg;
   const heightCm = session.heightCm;
+  const target = session.target;
+  const targetDoneSec = session.targetDoneSec;
+  const startedAt = session.startedAt;
   stopSteps();
   stopLoops();
   session = null;
-  const route = compactRoute(await finishRoute().catch(() => []));
+  const raw = await finishRoute().catch(() => []);
+  const route = compactRoute(raw);
   gpsMeters = 0;
   gpsOn = false;
   snap.route = route;
+  // Kilometre splits, rests and pauses, from the points with their times.
+  try {
+    snap.analysis = analyzeRoute(raw, {
+      kind,
+      activeSec: snap.elapsedSec,
+      totalSec: Math.round((Date.now() - (startedAt || Date.now())) / 1000),
+    });
+  } catch {
+    snap.analysis = null;
+  }
+  if (target) {
+    const reached = snap.km >= target.km * 0.99;
+    snap.race = { ...target, reached, finishSec: reached ? targetDoneSec || snap.elapsedSec : null };
+  }
   await AsyncStorage.removeItem(KEY).catch(() => {});
   await clearNotification();
   emit();
@@ -513,7 +611,7 @@ export async function finishCardio() {
       planName: 'Cardio',
       durationMin: Math.max(1, Math.round(snap.elapsedSec / 60)),
       kcal: Math.max(0, Math.round(snap.kcal - (snap.steps ? walkKcal : 0))),
-      cardio: { kind, steps: snap.steps, km: snap.km, kcal: snap.kcal, seconds: snap.elapsedSec, route },
+      cardio: { kind, steps: snap.steps, km: snap.km, kcal: snap.kcal, seconds: snap.elapsedSec, route, race: snap.race || null },
       exercises: [],
     });
     markDayActive(date, 2).catch(() => {});
@@ -569,7 +667,7 @@ async function doRestore() {
       .catch(() => {});
     await setupNotifications();
     if (!session.paused) {
-      if (Platform.OS === 'android') {
+      if (Platform.OS === 'android' && !CARDIO_KINDS[session.kind]?.noSteps) {
         // The old counter is gone; start a fresh segment so nothing is double counted.
         session.activeMs += Date.now() - (session.segmentStart || Date.now());
         session.segmentStart = Date.now();

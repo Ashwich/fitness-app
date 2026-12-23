@@ -32,25 +32,39 @@ try {
   ImagePicker = null;
 }
 
-/** The route as an SVG path scaled into a box (keeps its real shape). */
+/**
+ * The route as an SVG path scaled into a box (keeps its real shape). The whole route always
+ * fits: however long it is, it's scaled down, never cut off.
+ */
 export function routePath(route, box = PATH_BOX) {
-  const pts = (route || []).flat();
+  // Only parts with a line; a lone point (GPS fix just before a pause) would shift the rest.
+  const segs = (route || []).filter((seg) => Array.isArray(seg) && seg.length > 1);
+  const pts = segs.flat().filter((p) => Number.isFinite(p?.[0]) && Number.isFinite(p?.[1]));
   if (pts.length < 2) return null;
   const lat0 = (pts[0][0] * Math.PI) / 180;
   const xy = pts.map((p) => [p[1] * Math.cos(lat0), -p[0]]);
   const xs = xy.map((p) => p[0]);
   const ys = xy.map((p) => p[1]);
-  const minX = Math.min(...xs);
-  const minY = Math.min(...ys);
-  const w = Math.max(...xs) - minX || 1e-9;
-  const h = Math.max(...ys) - minY || 1e-9;
+  // Loops, not Math.min(...xs): a very long route has too many points to spread.
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let k = 0; k < xy.length; k++) {
+    if (xs[k] < minX) minX = xs[k];
+    if (xs[k] > maxX) maxX = xs[k];
+    if (ys[k] < minY) minY = ys[k];
+    if (ys[k] > maxY) maxY = ys[k];
+  }
+  const w = maxX - minX || 1e-9;
+  const h = maxY - minY || 1e-9;
   const scale = Math.min(box.w / w, box.h / h);
   const ox = box.x + (box.w - w * scale) / 2;
   const oy = box.y + (box.h - h * scale) / 2;
   const map = ([x, y]) => [ox + (x - minX) * scale, oy + (y - minY) * scale];
   let i = 0;
-  const d = (route || [])
-    .filter((seg) => seg.length > 1)
+  const d = segs
+    .map((seg) => seg.filter((p) => Number.isFinite(p?.[0]) && Number.isFinite(p?.[1])))
     .map((seg) => {
       const part = seg
         .map((_, k) => {
@@ -71,7 +85,13 @@ const paceOf = (sec) => (sec ? `${Math.floor(sec / 60)}:${String(sec % 60).padSt
 
 /** The route drawn into a box of the card (or the activity icon when there's no route). */
 function Route({ route, box, color, width = 6, dots = true, startColor, endColor, kind, iconColor }) {
-  const shape = useMemo(() => routePath(route, { x: 0, y: 0, w: box.w, h: box.h }), [route, box.w, box.h]);
+  // Keep the line's thickness and the end dots inside the box: Android doesn't draw outside
+  // an SVG, so a route touching the edge used to look cut off.
+  const pad = width + (dots ? 3 : 1);
+  const shape = useMemo(
+    () => routePath(route, { x: pad, y: pad, w: Math.max(10, box.w - pad * 2), h: Math.max(10, box.h - pad * 2) }),
+    [route, box.w, box.h, pad],
+  );
   return (
     <View style={{ position: 'absolute', left: box.x, top: box.y, width: box.w, height: box.h }}>
       {shape ? (
@@ -86,7 +106,7 @@ function Route({ route, box, color, width = 6, dots = true, startColor, endColor
         </Svg>
       ) : (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name={kind === 'run' ? 'run' : 'walk'} size={Math.min(box.w, box.h) * 0.45} color={iconColor || color} strokeWidth={1.5} />
+          <Icon name={{ run: 'run', cycle: 'cycle' }[kind] || 'walk'} size={Math.min(box.w, box.h) * 0.45} color={iconColor || color} strokeWidth={1.5} />
         </View>
       )}
     </View>
@@ -633,7 +653,7 @@ export function ShareCardSheet({ visible, onClose, templates, a, m, title = 'Sha
   );
 }
 
-/** Share a finished walk / run in one of ten styles, on a plain card or your own photo. */
+/** Share a finished walk / run / ride in one of ten styles, on a plain card or your own photo. */
 export default function ShareRouteSheet({ visible, onClose, activity }) {
   if (!activity) return null;
   const a = activity;
@@ -643,7 +663,7 @@ export default function ShareRouteSheet({ visible, onClose, activity }) {
     kcal: String(a.kcal || 0),
     steps: a.steps ? a.steps.toLocaleString('en-IN') : null,
     pace: paceOf(a.paceSec),
-    label: a.label || (a.kind === 'run' ? 'Run' : 'Walk'),
+    label: a.label || ({ run: 'Run', cycle: 'Ride' }[a.kind] || 'Walk'),
     date: a.startedAt ? new Date(a.startedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '',
   };
   return (

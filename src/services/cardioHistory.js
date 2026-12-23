@@ -6,7 +6,10 @@ import { getWorkoutHistory } from './workoutLogService';
  * Every finished walk / run with its route. Saved to the account on the server (so it
  * survives a reinstall or a new phone) and cached on the phone so it opens instantly and
  * works offline; changes made offline go up on the next sync.
- * Entry: { id, kind, label, startedAt, elapsedSec, steps, km, kcal, paceSec, route, synced }
+ * Entry: { id, kind, label, startedAt, elapsedSec, steps, km, kcal, paceSec, route, analysis, race, synced }
+ *   kind      'walk' | 'run' | 'cycle'
+ *   analysis  kilometre splits, moving / rest / paused time, stops (see cardioAnalysis.js)
+ *   race      the distance goal set for it: { km, label, custom, reached, finishSec }
  */
 
 const KEY = 'fitsera_cardio_history_v1';
@@ -64,7 +67,7 @@ async function load() {
       return {
         id: `old_${startedAt}`,
         kind: c.kind || 'walk',
-        label: w.dayName || (c.kind === 'run' ? 'Run' : 'Walk'),
+        label: w.dayName || ({ run: 'Run', cycle: 'Ride' }[c.kind] || 'Walk'),
         startedAt,
         elapsedSec: c.seconds || (w.durationMin || 0) * 60,
         steps: c.steps || 0,
@@ -90,7 +93,7 @@ export async function addCardio(activity) {
   const entry = {
     id: `c_${activity.startedAt || Date.now()}`,
     kind: activity.kind || 'walk',
-    label: activity.label || (activity.kind === 'run' ? 'Run' : 'Walk'),
+    label: activity.label || ({ run: 'Run', cycle: 'Ride' }[activity.kind] || 'Walk'),
     startedAt: activity.startedAt || Date.now(),
     elapsedSec: activity.elapsedSec || 0,
     steps: activity.steps || 0,
@@ -98,6 +101,8 @@ export async function addCardio(activity) {
     kcal: activity.kcal || 0,
     paceSec: activity.paceSec || null,
     route: activity.route || [],
+    analysis: activity.analysis || null,
+    race: activity.race || null,
     synced: false,
   };
   const list = (await load()).filter((x) => x.id !== entry.id);
@@ -168,7 +173,7 @@ async function doSync() {
       byId.delete(item.id);
     } else if (!m.deletes.includes(item.id)) {
       const { updatedAt, ...rest } = item;
-      byId.set(item.id, { ...rest, synced: true });
+      byId.set(item.id, { ...keepLocal(byId.get(item.id), rest), synced: true });
     }
   }
   if (pulled?.serverTime) m.lastPull = pulled.serverTime - 5000;
@@ -192,6 +197,25 @@ async function doSync() {
     await saveMeta();
   }
   return list;
+}
+
+const points = (route) => (route || []).reduce((n, seg) => n + (seg?.length || 0), 0);
+
+/**
+ * What the phone knows that an older server doesn't keep: the ride kind, the splits /
+ * rests, the distance goal, and the full route (older servers cut long routes short).
+ */
+function keepLocal(mine, server) {
+  if (!mine) return server;
+  const out = { ...server };
+  if (mine.kind === 'cycle' && server.kind !== 'cycle') {
+    out.kind = 'cycle';
+    out.label = mine.label;
+  }
+  if (!server.analysis && mine.analysis) out.analysis = mine.analysis;
+  if (!server.race && mine.race) out.race = mine.race;
+  if (points(mine.route) > points(server.route)) out.route = mine.route;
+  return out;
 }
 
 /** Totals for a list: { count, km, kcal, sec, steps }. */

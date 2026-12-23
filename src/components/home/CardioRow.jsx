@@ -39,9 +39,13 @@ export default function CardioRow({ navigation }) {
     return (
       <ListCard>
         <ListRow
-          left={<IconTile name={live.kind === 'run' ? 'run' : 'walk'} bg={colors.lime} />}
+          left={<IconTile name={{ run: 'run', cycle: 'cycle' }[live.kind] || 'walk'} bg={colors.lime} />}
           title={`${live.label} ${live.paused ? 'paused' : 'in progress'} · ${clock(live.elapsedSec)}`}
-          subtitle={`${live.steps.toLocaleString('en-IN')} steps · ${live.kcal} kcal`}
+          subtitle={
+            live.kind === 'cycle'
+              ? `${live.km.toFixed(2)} km · ${live.kcal} kcal`
+              : `${live.steps.toLocaleString('en-IN')} steps · ${live.kcal} kcal`
+          }
           chevron
           onPress={() => navigation.navigate('Cardio')}
           last
@@ -70,7 +74,7 @@ export default function CardioRow({ navigation }) {
         <ListCard>
           <ListRow
             left={<IconTile name="walk" />}
-            title="Walk or run"
+            title="Walk, run or ride"
             subtitle="Swipe → run · ← walk"
             // The whole row opens the screen; the pills jump straight to walk or run.
             onPress={() => go(undefined, false)}
@@ -78,6 +82,7 @@ export default function CardioRow({ navigation }) {
               <View style={styles.btns}>
                 <PillButton title="Walk" onPress={() => go('walk', false)} />
                 <PillButton title="Run" onPress={() => go('run', false)} />
+                <PillButton title="Ride" onPress={() => go('cycle', false)} />
               </View>
             }
             last

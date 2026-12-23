@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Dimensions, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Button, Card, Icon, Screen, Segmented, StatTile, TopBar, Txt } from '../../components/ui';
 import { colors } from '../../theme/opengym';
 import RouteMap, { ROUTE_GREEN } from '../../components/health/RouteMap';
 import ShareRouteSheet, { routePath } from '../../components/health/ShareRouteSheet';
 import { clock } from '../../services/cardioLiveService';
+import CardioAnalysisView from '../../components/health/CardioAnalysisView';
 import { cardioTotals, deleteCardio, getCardio, getCardioHistory, onCardioHistoryChange, syncCardio } from '../../services/cardioHistory';
 
 const THUMB = 56;
@@ -35,13 +36,15 @@ function RouteThumb({ route, kind }) {
           <Path d={shape.d} stroke={ROUTE_GREEN} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" fill="none" />
         </Svg>
       ) : (
-        <Icon name={kind === 'run' ? 'run' : 'walk'} size={24} />
+        <Icon name={kindIcon(kind)} size={24} />
       )}
     </View>
   );
 }
 
-/** Every walk and run, newest first, with totals for the week / month. */
+export const kindIcon = (kind) => ({ run: 'run', cycle: 'cycle' }[kind] || 'walk');
+
+/** Every walk, run and ride, newest first, with totals for the week / month. */
 export default function CardioHistoryScreen({ navigation }) {
   const [list, setList] = useState(null);
   const [range, setRange] = useState('month');
@@ -67,7 +70,7 @@ export default function CardioHistoryScreen({ navigation }) {
 
   return (
     <Screen
-      header={<TopBar onBack={() => navigation.goBack()} title="Walks & runs" />}
+      header={<TopBar onBack={() => navigation.goBack()} title="Walks, runs & rides" />}
       refreshing={refreshing}
       onRefresh={refresh}
     >
@@ -76,9 +79,11 @@ export default function CardioHistoryScreen({ navigation }) {
       ) : !list.length ? (
         <Card style={styles.empty}>
           <Icon name="walk" size={28} />
-          <Txt style={styles.emptyTitle}>No walks or runs yet</Txt>
-          <Txt style={styles.emptyText}>Each one you finish is saved here with its route, time, steps and calories.</Txt>
-          <Button title="Start a walk or run" onPress={() => navigation.navigate('Cardio')} />
+          <Txt style={styles.emptyTitle}>No walks, runs or rides yet</Txt>
+          <Txt style={styles.emptyText}>
+            Each one you finish is saved here with its route, kilometre splits, rests, time and calories.
+          </Txt>
+          <Button title="Start a walk, run or ride" onPress={() => navigation.navigate('Cardio')} />
         </Card>
       ) : (
         <>
@@ -105,6 +110,7 @@ export default function CardioHistoryScreen({ navigation }) {
                 <View style={{ flex: 1, gap: 2 }}>
                   <Txt style={styles.rowTitle}>
                     {a.label} · {a.km.toFixed(2)} km
+                    {a.race?.reached ? `  ·  ${a.race.label} ✓` : ''}
                   </Txt>
                   <Txt style={styles.rowMeta}>
                     {clock(a.elapsedSec)} · {a.kcal} kcal{a.steps ? ` · ${a.steps.toLocaleString('en-IN')} steps` : ''}
@@ -167,9 +173,11 @@ export function CardioDetailScreen({ navigation, route }) {
 
   const hasRoute = (a.route || []).some((s) => s.length > 1);
   const p = pace(a.paceSec);
+  const ride = a.kind === 'cycle';
+  const kmh = a.elapsedSec > 0 ? (a.km / (a.elapsedSec / 3600)).toFixed(1) : '—';
+  // The map sits above the scrolling part, so dragging it always pans the map.
+  const mapH = Math.round(Dimensions.get('window').height * 0.36);
 
-  // Fixed layout (no page scroll): the map fills the free space and can be dragged and
-  // zoomed; the button on the map brings the whole route back into view.
   return (
     <Screen
       scroll={false}
@@ -190,23 +198,30 @@ export function CardioDetailScreen({ navigation, route }) {
         {dayLabel(a.startedAt)} · {timeLabel(a.startedAt)}
       </Txt>
       {hasRoute ? (
-        <RouteMap route={a.route} height={null} style={styles.detailMap} />
+        <RouteMap route={a.route} stops={a.analysis?.stops} height={mapH} />
       ) : (
-        <Card style={[styles.noMap, styles.detailMap]}>
-          <Icon name={a.kind === 'run' ? 'run' : 'walk'} size={26} />
+        <Card style={[styles.noMap, { height: mapH }]}>
+          <Icon name={kindIcon(a.kind)} size={26} />
           <Txt style={styles.rowMeta}>No route was recorded for this one.</Txt>
         </Card>
       )}
-      <View style={styles.tiles}>
-        <StatTile label="Time" value={clock(a.elapsedSec)} size={18} />
-        <StatTile label="Distance" value={a.km.toFixed(2)} unit="km" size={18} />
-        <StatTile label="Burned" value={a.kcal} unit="kcal" tone="lime" size={18} />
-      </View>
-      <View style={styles.tiles}>
-        <StatTile label="Steps" value={a.steps ? a.steps.toLocaleString('en-IN') : '—'} size={18} />
-        <StatTile label="Pace" value={p ? p.replace(' /km', '') : '—'} unit={p ? '/km' : null} size={18} />
-      </View>
-      <Button title="Share or save image" icon="share" onPress={() => setSharing(true)} />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 12, paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
+        <View style={styles.tiles}>
+          <StatTile label="Time" value={clock(a.elapsedSec)} size={18} />
+          <StatTile label="Distance" value={a.km.toFixed(2)} unit="km" size={18} />
+          <StatTile label="Burned" value={a.kcal} unit="kcal" tone="lime" size={18} />
+        </View>
+        <View style={styles.tiles}>
+          {ride ? (
+            <StatTile label="Avg speed" value={kmh} unit="km/h" size={18} />
+          ) : (
+            <StatTile label="Steps" value={a.steps ? a.steps.toLocaleString('en-IN') : '—'} size={18} />
+          )}
+          <StatTile label="Pace" value={p ? p.replace(' /km', '') : '—'} unit={p ? '/km' : null} size={18} />
+        </View>
+        <CardioAnalysisView activity={a} />
+        <Button title="Share or save image" icon="share" onPress={() => setSharing(true)} />
+      </ScrollView>
       <ShareRouteSheet visible={sharing} onClose={() => setSharing(false)} activity={a} />
     </Screen>
   );

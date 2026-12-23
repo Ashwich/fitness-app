@@ -52,6 +52,7 @@ import { getWorkoutHistory } from '../../services/workoutLogService';
 import DayBar from '../../components/home/DayBar';
 import WeightCard from '../../components/home/WeightCard';
 import CardioRow from '../../components/home/CardioRow';
+import { useInboxUnread } from './NotificationsScreen';
 import ShareDaySheet from '../../components/health/ShareDaySheet';
 import { bmiCategory } from '../../utils/autoGoals';
 import { cycleOn, getPeriodSettings } from '../../services/periodTrackingService';
@@ -85,6 +86,7 @@ const SETUP_HINTS = [
 ];
 
 export default function TodayScreen({ navigation }) {
+  const unread = useInboxUnread();
   const { user } = useAuth();
   const units = useUnits();
   const { day, iso, isToday, canGoBack, canGoForward, shiftDay } = useSelectedDay();
@@ -278,7 +280,21 @@ export default function TodayScreen({ navigation }) {
         eyebrow={todayLabel()}
         title={name ? `Hi, ${name}` : 'Hi there'}
         action={
-          <RoundButton icon="sliders" label="Settings" onPress={() => navigation.navigate('Settings')} />
+          <View style={styles.topActions}>
+            <View>
+              <RoundButton
+                icon="bell"
+                label={unread ? `Notifications, ${unread} new` : 'Notifications'}
+                onPress={() => navigation.navigate('Notifications')}
+              />
+              {unread ? (
+                <View style={styles.bellDot} pointerEvents="none">
+                  <Txt style={styles.bellDotText}>{unread > 9 ? '9+' : unread}</Txt>
+                </View>
+              ) : null}
+            </View>
+            <RoundButton icon="sliders" label="Settings" onPress={() => navigation.navigate('Settings')} />
+          </View>
         }
       />
 
@@ -447,8 +463,13 @@ export default function TodayScreen({ navigation }) {
           )}
           {cardioDone.length ? (
             <ListRow
-              left={<IconTile name={cardioDone.some((w) => w.cardio?.kind === 'run') ? 'run' : 'walk'} bg={colors.lime} />}
-              title={cardioDone.map((w) => w.dayName || (w.cardio?.kind === 'run' ? 'Run' : 'Walk')).join(', ')}
+              left={
+                <IconTile
+                  name={cardioDone.some((w) => w.cardio?.kind === 'run') ? 'run' : cardioDone.some((w) => w.cardio?.kind === 'cycle') ? 'cycle' : 'walk'}
+                  bg={colors.lime}
+                />
+              }
+              title={cardioDone.map((w) => w.dayName || ({ run: 'Run', cycle: 'Ride' }[w.cardio?.kind] || 'Walk')).join(', ')}
               subtitle={[
                 `${cardioDone.reduce((t, w) => t + (w.durationMin || 0), 0)} min`,
                 (() => {
@@ -507,6 +528,22 @@ export default function TodayScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
+  topActions: { flexDirection: 'row', gap: 8 },
+  bellDot: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 5,
+    backgroundColor: colors.red,
+    borderWidth: 2,
+    borderColor: colors.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bellDotText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
   setup: { gap: 12, padding: 16, paddingHorizontal: 18, borderRadius: radii.card, backgroundColor: colors.ink },
   setupHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   setupTitle: { fontSize: 15, fontWeight: '600', color: colors.onInk },

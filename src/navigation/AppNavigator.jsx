@@ -22,6 +22,8 @@ import CardioScreen from '../screens/main/CardioScreen';
 import FastingScreen from '../screens/main/FastingScreen';
 import CardioHistoryScreen, { CardioDetailScreen } from '../screens/main/CardioHistoryScreen';
 import BadgesScreen from '../screens/main/BadgesScreen';
+import NotificationsScreen from '../screens/main/NotificationsScreen';
+import TrainerPlanPopup from '../components/TrainerPlanPopup';
 import WorkoutBuilderScreen from '../screens/main/WorkoutBuilderScreen';
 
 const navigationRef = createNavigationContainerRef();
@@ -68,6 +70,8 @@ const navTheme = {
     notification: colors.red,
   },
 };
+
+const MAP_SCREEN = { gestureEnabled: false, fullScreenGestureEnabled: false };
 
 const stackOptions = {
   headerShown: false,
@@ -123,6 +127,8 @@ const MainTabs = ({ navigation }) => {
       <GymLinkedModal onOpenGym={() => navigation.navigate('MainTabs', { screen: 'Gym' })} />
       {/* "Badge unlocked" moment, from anywhere in the app. */}
       <BadgeCelebration onOpenBadges={() => navigation.navigate('Badges')} />
+      {/* "New plan from your trainer", the first time the app opens after it's sent. */}
+      <TrainerPlanPopup navigation={navigation} />
       {/* "Enjoying Fitsera?" store rating, now and then. */}
       <RatePrompt />
     </>
@@ -200,10 +206,13 @@ const AuthenticatedNavigator = () => {
     >
       <RootStack.Screen name="MainTabs" component={MainTabs} />
       <RootStack.Screen name="Activity" component={ActivityScreen} />
-      <RootStack.Screen name="Cardio" component={CardioScreen} />
+      {/* Map screens: no swipe-back, so a sideways drag pans the map instead of leaving the
+          screen (iOS 26 lets the back swipe start anywhere). The back button still works. */}
+      <RootStack.Screen name="Cardio" component={CardioScreen} options={MAP_SCREEN} />
       <RootStack.Screen name="CardioHistory" component={CardioHistoryScreen} />
-      <RootStack.Screen name="CardioDetail" component={CardioDetailScreen} />
+      <RootStack.Screen name="CardioDetail" component={CardioDetailScreen} options={MAP_SCREEN} />
       <RootStack.Screen name="Badges" component={BadgesScreen} />
+      <RootStack.Screen name="Notifications" component={NotificationsScreen} />
       <RootStack.Screen name="Fasting" component={FastingScreen} />
       <RootStack.Screen name="WorkoutBuilder" component={WorkoutBuilderScreen} />
       <RootStack.Screen name="Vitals" component={VitalsScreen} />

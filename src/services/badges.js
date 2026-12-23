@@ -6,14 +6,25 @@ import { getHealthHistory } from './healthHistory';
 import { toLocalISODate } from '../utils/date';
 
 /**
- * Badges: steps in a single day (the day's step count, or that day's walks / runs added up,
- * whichever is higher), and days in a row the daily step goal was hit. Only days from the
- * first time the app is used (per account, on this phone) count, so step history the phone
- * already had never earns a badge. Earned badges are kept per account on this phone and on
- * the account (server), so a reinstall or a new phone keeps them.
+ * Badges:
+ *   steps   steps in a single day (the day's step count, or that day's walks / runs added
+ *           up, whichever is higher)
+ *   goal    days the daily step goal was hit: once (earned again every goal day), and in a row
+ *   race    a single walk / run of 5 km, 10 km, a half marathon, a marathon, or a distance
+ *           goal you set; earned again every time
+ *   ride    a single bike ride of 10, 50 or 100 km; earned again every time
+ *
+ * Days count from the first time the app ran for the account (`since`), so step history the
+ * phone already had never earns a badge. That first day counts in full: steps taken earlier
+ * the same day count too (people install the app and expect today's walk to count).
+ * Earned badges are kept per account on this phone and on the account (server), so a
+ * reinstall or a new phone keeps them. Repeat counts come from the saved days and the
+ * walk / run / ride history, which are both synced to the account.
  *
  * Screens call requestBadgeCheck(); <BadgeCelebration /> (which knows who is signed in)
- * runs the check and plays the animation for anything new.
+ * runs the check and plays the animation for anything new. A badge stays "to celebrate"
+ * until the animation was closed, so one that couldn't be shown (another popup was open)
+ * is shown at the next check.
  */
 
 const k = (n) => (n >= 1000 ? `${n / 1000}K` : String(n));
@@ -40,6 +51,8 @@ const STEP_GOALS = [
   [100000, 'legend', '100K legend'],
 ];
 const STREAK_GOALS = [
+  [3, 'teal', '3 days in a row'],
+  [7, 'sky', 'Full week'],
   [10, 'coral', '10 days strong'],
   [15, 'rose', '15-day streak'],
   [30, 'sky', 'One month'],
@@ -50,7 +63,33 @@ const STREAK_GOALS = [
   [365, 'legend', 'Full year'],
 ];
 
+// Single walk / run distance (km), repeatable. Ids must match the server's /^[a-z]+-\d+$/.
+export const RACES = [
+  { id: 'run-5', km: 5, tone: 'bronze', title: '5K finisher', big: '5K' },
+  { id: 'run-10', km: 10, tone: 'silver', title: '10K finisher', big: '10K' },
+  { id: 'run-21', km: 21.0975, tone: 'gold', title: 'Half marathon', big: '21.1' },
+  { id: 'run-42', km: 42.195, tone: 'legend', title: 'Marathon', big: '42.2' },
+];
+const RIDES = [
+  [10, 'sky', '10 km ride'],
+  [50, 'violet', '50 km ride'],
+  [100, 'legend', 'Century ride'],
+];
+// GPS loses a little on corners: within 1% of the distance counts.
+const reachedKm = (km, goal) => Number(km) >= goal * 0.99;
+
 export const BADGES = [
+  {
+    id: 'goal-1',
+    group: 'goal',
+    repeat: true,
+    goal: 1,
+    big: '✓',
+    small: 'GOAL',
+    title: 'Goal crusher',
+    text: 'Hit your daily step goal. Earned again every day you hit it.',
+    colors: P.emerald,
+  },
   ...STEP_GOALS.map(([goal, tone, title]) => ({
     id: `steps-${goal}`,
     group: 'steps',
@@ -71,16 +110,63 @@ export const BADGES = [
     text: `Hit your daily step goal ${goal} days in a row.`,
     colors: P[tone],
   })),
+  ...RACES.map((r) => ({
+    id: r.id,
+    group: 'race',
+    repeat: true,
+    goal: r.km,
+    big: r.big,
+    small: 'KM',
+    title: r.title,
+    text: `Walk or run ${r.km === 21.0975 ? '21.1' : r.km === 42.195 ? '42.2' : r.km} km in one go. Earned again every time you do it.`,
+    colors: P[r.tone],
+  })),
+  {
+    id: 'custom-1',
+    group: 'race',
+    repeat: true,
+    goal: 1,
+    big: '★',
+    small: 'GOAL',
+    title: 'Distance goal',
+    text: 'Set your own distance before a walk or run and finish it. Earned again every time.',
+    colors: P.coral,
+  },
+  ...RIDES.map(([km, tone, title]) => ({
+    id: `ride-${km}`,
+    group: 'ride',
+    repeat: true,
+    goal: km,
+    big: String(km),
+    small: 'KM RIDE',
+    title,
+    text: `Cycle ${km} km in one ride. Earned again every time.`,
+    colors: P[tone],
+  })),
 ];
 
 // v2: badges count only what happens after the app is first used on this phone (see `since`).
 const KEY = (userId) => `fitsera_badges_v2:${userId}`;
 const LAST_USER_KEY = 'fitsera_badges_last_user';
-const EMPTY = { since: null, sinceAt: 0, base: 0, earned: {}, days: {}, best: 0, current: 0, walked: 0, bestDay: 0 };
+const EMPTY = {
+  since: null,
+  sinceAt: 0,
+  base: 0,
+  earned: {},
+  days: {},
+  best: 0,
+  current: 0,
+  walked: 0,
+  bestDay: 0,
+  counts: {}, // repeatable badge → times earned
+  goal: 10000,
+  celebrate: [], // ids earned but not celebrated yet
+};
 const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Steps of one walk / run; older ones saved without steps (no step sensor) count by distance. */
 const stepsOf = (a) => {
+  if (a?.kind === 'cycle') return 0;
   const n = Number(a?.steps) || 0;
   if (n > 0) return n;
   const km = Number(a?.km) || 0;
@@ -140,17 +226,29 @@ export function streaksOf(days, goal) {
   return { best, current };
 }
 
-/** Saved state with each badge's progress: [{ ...badge, earnedAt, value, progress }]. */
+/** How far along a badge is: { value, done }. Repeatable ones also have `count`. */
+function valueOf(b, s) {
+  if (b.group === 'steps') return { value: stepValue(s), done: stepValue(s) >= b.goal };
+  if (b.group === 'streak') return { value: s.best, done: s.best >= b.goal };
+  const count = Number(s.counts?.[b.id]) || 0;
+  const best = Number(s.longest?.[b.group]) || 0;
+  // Progress towards a distance badge not earned yet: the longest single walk / run / ride.
+  const value = b.group === 'race' || b.group === 'ride' ? (b.id === 'custom-1' ? count : best) : count;
+  return { value, count, done: count > 0 };
+}
+
+/** Saved state with each badge's progress: [{ ...badge, earnedAt, value, progress, count }]. */
 export async function getBadges(userId) {
   const s = await load(await resolveUser(userId));
   return {
     // A badge the saved data qualifies for always shows as earned, even if its earned
     // record was lost; the next check stores it.
     list: BADGES.map((b) => {
-      const value = b.group === 'steps' ? stepValue(s) : s.best;
-      const earnedAt = s.earned[b.id] || (value >= b.goal ? Date.now() : null);
-      return { ...b, earnedAt, value, progress: Math.min(1, value / b.goal) };
+      const { value, count, done } = valueOf(b, s);
+      const earnedAt = s.earned[b.id] || (done ? Date.now() : null);
+      return { ...b, earnedAt, value, count, progress: Math.min(1, value / b.goal) };
     }),
+    goal: s.goal,
     since: s.since,
     walked: s.walked,
     bestDay: s.bestDay || 0,
@@ -256,31 +354,30 @@ async function run(uid) {
     getTodaySteps().catch(() => 0),
   ]);
 
-  // Only what happens after the first time Fitsera ran for this account on this phone
-  // counts: step history Apple Health / Health Connect already had never earns a badge,
-  // and on that first day only the steps taken after it (above `base`) count.
+  // Only days from the first time Fitsera ran for this account count: step history Apple
+  // Health / Health Connect already had never earns a badge. That first day counts in full.
   if (fresh0) {
     s.since = today;
     s.sinceAt = Date.now();
-    s.base = Math.round(Math.max(Number(todaySteps) || 0, Number(local?.[today]) || 0));
+    s.base = 0;
     s.days = {};
     s.earned = {};
     s.best = 0;
     s.current = 0;
     s.bestDay = 0;
+    s.counts = {};
+    s.celebrate = [];
     await save(uid, s);
   }
-  // Health access is often granted a few minutes after the first launch (during setup):
-  // the first step reading that shows up then is still "before Fitsera", not new steps.
-  const todayRaw = Math.round(Math.max(Number(todaySteps) || 0, Number(local?.[today]) || 0));
-  if (!fresh0 && today === s.since && !(Number(s.base) > 0) && todayRaw > 0 && Date.now() - (s.sinceAt || 0) < 30 * 60000) {
-    s.base = todayRaw;
-  }
+  // Older versions took the steps done before the app was first opened off the first day
+  // ("base"), so people who installed mid-day and then walked 5K never got the badge. The
+  // first day now counts in full.
+  s.base = 0;
   const counts = (iso) => ISO_RE.test(iso) && iso >= s.since && iso <= today;
 
   const merge = (iso, n) => {
     if (!counts(iso)) return;
-    const v = Math.round(Number(n) || 0) - (iso === s.since ? Number(s.base) || 0 : 0);
+    const v = Math.round(Number(n) || 0);
     if (v > 0 && v > (s.days[iso] || 0)) s.days[iso] = v;
   };
 
@@ -297,7 +394,7 @@ async function run(uid) {
     const t = a?.startedAt ? new Date(a.startedAt) : null;
     if (!t || Number.isNaN(t.getTime())) return;
     const iso = toLocalISODate(t);
-    if (!counts(iso) || (s.sinceAt && t.getTime() < s.sinceAt)) return;
+    if (!counts(iso)) return;
     const n = stepsOf(a);
     walked += n;
     perDay[iso] = (perDay[iso] || 0) + n;
@@ -311,25 +408,75 @@ async function run(uid) {
   // Drop anything outside the counted window (bad keys, days before `since`).
   Object.keys(s.days).forEach((iso) => !counts(iso) && delete s.days[iso]);
 
-  const st = streaksOf(s.days, Number(goal) > 0 ? Number(goal) : 10000);
+  const stepGoal = Number(goal) > 0 ? Number(goal) : 10000;
+  s.goal = stepGoal;
+  const st = streaksOf(s.days, stepGoal);
   s.current = st.current;
   s.best = Math.max(Number(s.best) || 0, st.best);
   s.bestDay = Math.max(Number(s.bestDay) || 0, 0, ...Object.values(s.days).map((n) => Number(n) || 0));
 
+  // Repeatable badges: how many times each was earned, from the saved days and activities.
+  const prevCounts = { ...(s.counts || {}) };
+  const tally = {};
+  tally['goal-1'] = Object.values(s.days).filter((n) => Number(n) >= stepGoal).length;
+  const longest = { race: 0, ride: 0 };
+  (history || []).forEach((a) => {
+    const km = Number(a?.km) || 0;
+    if (a?.kind === 'cycle') {
+      longest.ride = Math.max(longest.ride, km);
+      RIDES.forEach(([d]) => {
+        if (reachedKm(km, d)) tally[`ride-${d}`] = (tally[`ride-${d}`] || 0) + 1;
+      });
+      return;
+    }
+    longest.race = Math.max(longest.race, km);
+    RACES.forEach((r) => {
+      if (reachedKm(km, r.km)) tally[r.id] = (tally[r.id] || 0) + 1;
+    });
+    if (a?.race?.custom && a?.race?.reached) tally['custom-1'] = (tally['custom-1'] || 0) + 1;
+  });
+  s.counts = tally;
+  s.longest = longest;
+
   const fresh = [];
   const now = Date.now();
   for (const b of BADGES) {
-    const value = b.group === 'steps' ? stepValue(s) : s.best;
-    if (value >= b.goal && !s.earned[b.id]) {
-      s.earned[b.id] = now;
-      fresh.push(b);
-    }
+    const { done, count } = valueOf(b, s);
+    if (!done) continue;
+    const first = !s.earned[b.id];
+    // Repeatable: earned again when the count goes up (not on the first check after an
+    // update, which only fills in the counts).
+    const again = b.repeat && !first && prevCounts[b.id] != null && count > prevCounts[b.id];
+    if (first) s.earned[b.id] = now;
+    if (first || again) fresh.push(b.id);
   }
+  s.celebrate = [...new Set([...(s.celebrate || []), ...fresh])].filter((id) => BADGES.some((b) => b.id === id));
   // Saved before anyone is told about a new badge, so it is there after the app is closed.
   await save(uid, s);
   pushAccount(uid, s);
-  // Highest first within each group, steps before streaks.
-  return fresh.sort((a, b) => (a.group === b.group ? b.goal - a.goal : a.group === 'steps' ? -1 : 1));
+  return pendingList(s);
+}
+
+const GROUP_ORDER = ['race', 'ride', 'steps', 'goal', 'streak'];
+/** Badges waiting to be celebrated, best first, with how many times each was earned. */
+function pendingList(s) {
+  return (s.celebrate || [])
+    .map((id) => BADGES.find((b) => b.id === id))
+    .filter(Boolean)
+    .map((b) => ({ ...b, count: Number(s.counts?.[b.id]) || 0 }))
+    .sort((a, b) =>
+      a.group === b.group ? b.goal - a.goal : GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group),
+    );
+}
+
+/** The celebration was seen: don't show these again. */
+export async function markCelebrated(userId, ids) {
+  const uid = await resolveUser(userId);
+  if (!uid) return;
+  const s = await load(uid);
+  const seen = new Set(ids || []);
+  s.celebrate = (s.celebrate || []).filter((id) => !seen.has(id));
+  await save(uid, s);
 }
 
 /* ------------------------------------------------- "check now" from any screen */

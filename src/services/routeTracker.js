@@ -8,7 +8,9 @@
  *            "while using the app".
  *
  * Points are kept in AsyncStorage so the background task and the app see the same route,
- * as segments (a new one after every pause): [[ [lat, lng, t], … ], …].
+ * as segments (a new one after every pause): [[ [lat, lng, t, altitude?], … ], …]. The times
+ * and heights are used for the kilometre splits / rests (cardioAnalysis.js); the route saved
+ * with the activity keeps only the positions.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
@@ -27,7 +29,11 @@ const KEY = 'fitsera_route_v1';
 const HERE_KEY = 'fitsera_last_here_v1';
 const MAX_ACCURACY_M = 35; // ignore fixes worse than this
 const MIN_STEP_M = 4; // and points closer than this to the last one
-const MAX_SPEED = 12; // m/s, about 43 km/h: faster jumps are GPS glitches on foot
+const MAX_SPEED = { walk: 12, run: 12, cycle: 25 }; // m/s: faster jumps are GPS glitches (43 / 90 km/h)
+const MODE_KEY = 'fitsera_route_mode_v1';
+let mode = 'walk';
+// Saved routes and shares stay light: a long run is simplified harder until it fits.
+const MAX_SAVED_POINTS = 4000;
 
 let segments = null;
 let watchSub = null;
@@ -96,11 +102,24 @@ export function simplify(points, tolerance = 3) {
   return points.filter((_, i) => keep[i]);
 }
 
-/** Compact route for saving with the workout: segments of [lat, lng] (5 decimals ≈ 1 m). */
-export const compactRoute = (segs) =>
-  (segs || [])
-    .map((seg) => simplify(seg).map((p) => [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]))
-    .filter((seg) => seg.length > 1);
+/**
+ * Compact route for saving with the workout: segments of [lat, lng] (5 decimals ≈ 1 m).
+ * A long route is simplified harder (still within a few metres) so the whole route is
+ * always kept, never cut off at a point limit.
+ */
+export function compactRoute(segs, maxPoints = MAX_SAVED_POINTS) {
+  const clean = (segs || []).filter((seg) => Array.isArray(seg) && seg.length > 1);
+  let tolerance = 3;
+  let out = [];
+  for (let i = 0; i < 8; i++) {
+    out = clean
+      .map((seg) => simplify(seg, tolerance).map((p) => [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]))
+      .filter((seg) => seg.length > 1);
+    if (out.reduce((n, seg) => n + seg.length, 0) <= maxPoints) break;
+    tolerance *= 1.8;
+  }
+  return out;
+}
 
 /* ----------------------------------------------------------------- storage */
 
@@ -125,11 +144,13 @@ async function addFixes(locations) {
     const c = l?.coords;
     if (!c || (c.accuracy != null && c.accuracy > MAX_ACCURACY_M)) continue;
     const p = [c.latitude, c.longitude, l.timestamp || Date.now()];
+    // Height only when the phone trusts it (for the climb in the activity details).
+    if (Number.isFinite(c.altitude) && (c.altitudeAccuracy == null || c.altitudeAccuracy < 20)) p.push(Math.round(c.altitude));
     const last = seg[seg.length - 1];
     if (last) {
       const d = metersBetween(last, p);
       const dt = Math.max(1, (p[2] - last[2]) / 1000);
-      if (d < MIN_STEP_M || d / dt > MAX_SPEED) continue;
+      if (d < MIN_STEP_M || d / dt > (MAX_SPEED[mode] || MAX_SPEED.walk)) continue;
     }
     seg.push(p);
     rememberHere(p[0], p[1]);
@@ -147,6 +168,7 @@ if (TaskManager && !TaskManager.isTaskDefined?.(ROUTE_TASK)) {
     TaskManager.defineTask(ROUTE_TASK, async ({ data, error }) => {
       if (error || !data?.locations) return;
       segments = null; // the app may have changed the file meanwhile
+      await loadMode();
       await addFixes(data.locations);
     });
   } catch {
@@ -179,7 +201,7 @@ async function startUpdates() {
     showsBackgroundLocationIndicator: true,
     foregroundService: {
       notificationTitle: 'Recording your route',
-      notificationBody: 'Fitsera is drawing your walk or run on the map.',
+      notificationBody: 'Fitsera is drawing your route on the map.',
       notificationColor: '#7A9A12',
       killServiceOnDestroy: false,
     },
@@ -214,8 +236,20 @@ async function stopUpdates() {
   }
 }
 
+/** Walk / run / ride: how fast a real move can be (restored for the background task). */
+async function setMode(kind) {
+  mode = MAX_SPEED[kind] ? kind : 'walk';
+  await AsyncStorage.setItem(MODE_KEY, mode).catch(() => {});
+}
+async function loadMode() {
+  const m = await AsyncStorage.getItem(MODE_KEY).catch(() => null);
+  if (m && MAX_SPEED[m]) mode = m;
+}
+loadMode();
+
 /** Start a new route. Returns false if location isn't allowed (the session runs without a map). */
-export async function startRoute() {
+export async function startRoute(kind = 'walk') {
+  await setMode(kind);
   segments = [[]];
   await persist();
   emit();

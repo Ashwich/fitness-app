@@ -4,9 +4,14 @@ import { Button, Txt } from '../ui';
 import { colors } from '../../theme/opengym';
 import { useAuth } from '../../context/AuthContext';
 import BadgeMedal from './BadgeMedal';
-import { checkBadges, emitBadgesChange, onBadgeCheckRequest } from '../../services/badges';
+import { checkBadges, emitBadgesChange, markCelebrated, onBadgeCheckRequest } from '../../services/badges';
 
 const { width: W, height: H } = Dimensions.get('window');
+
+// Other popups wait while a badge is being celebrated (two popups at once: iPhone shows
+// only the first).
+let showing = false;
+export const isCelebrating = () => showing;
 const CONFETTI = ['#D4F25A', '#16A34A', '#2563EB', '#F59E0B', '#EC4899', '#FFFFFF', '#7C3AED'];
 
 /** One falling, spinning piece of confetti. */
@@ -80,7 +85,9 @@ export default function BadgeCelebration({ onOpenBadges }) {
       const fresh = await checkBadges(userId, opts).catch(() => []);
       // Progress (best day, streak) can move without a new badge: refresh the lists either way.
       emitBadgesChange();
-      if (fresh.length) setQueue(fresh);
+      // Badges stay "to celebrate" until this is closed, so one that couldn't be shown last
+      // time (another popup was open) comes back here.
+      if (fresh.length) setQueue((q) => (q.length ? q : fresh));
     },
     [userId],
   );
@@ -101,6 +108,7 @@ export default function BadgeCelebration({ onOpenBadges }) {
   }, [userId, check]);
 
   const badge = queue[0];
+  showing = Boolean(badge);
   useEffect(() => {
     if (!badge) return undefined;
     setPlay((n) => n + 1);
@@ -128,7 +136,11 @@ export default function BadgeCelebration({ onOpenBadges }) {
 
   if (!badge) return null;
   const more = queue.length - 1;
-  const close = () => setQueue([]);
+  const close = () => {
+    markCelebrated(userId, queue.map((b) => b.id)).catch(() => {});
+    setQueue([]);
+  };
+  const times = badge.repeat && badge.count > 1 ? `Earned ${badge.count} times` : null;
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={close} statusBarTranslucent>
@@ -175,6 +187,7 @@ export default function BadgeCelebration({ onOpenBadges }) {
             }}
           >
             <Txt style={styles.title}>{badge.title}</Txt>
+            {times ? <Txt style={styles.more}>{times}</Txt> : null}
             <Txt style={styles.text}>{badge.text}</Txt>
             {more > 0 ? (
               <Txt style={styles.more}>

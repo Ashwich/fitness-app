@@ -21,6 +21,7 @@ export const ROUTE_GREEN = '#16A34A';
  * center  [lat, lng] to show before the route has any points
  * me      [lat, lng] live "you are here" dot (before a walk / run starts)
  * live    keep the current position in view (until the person drags the map)
+ * stops   rests along the route ({ lat, lng }), shown as orange dots
  *
  * The page is built once and never reloaded; everything after that is sent in. The page
  * posts "ready" once MapLibre has loaded, and only then is the route / dot sent, so nothing
@@ -42,6 +43,7 @@ html,body,#m{margin:0;padding:0;height:100%;width:100%;background:#EEF0EA;touch-
 .dot{width:16px;height:16px;border-radius:8px;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .now{background:${ROUTE_GREEN}}
 .start{background:#111;width:12px;height:12px}
+.rest{background:#F59E0B;width:12px;height:12px}
 .me{position:relative;width:18px;height:18px;border-radius:9px;background:#2563EB;border:3px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.4)}
 .me:after{content:'';position:absolute;left:-12px;top:-12px;width:36px;height:36px;border-radius:18px;background:rgba(37,99,235,.25);animation:p 2s ease-out infinite}
 @keyframes p{0%{transform:scale(.5);opacity:1}100%{transform:scale(1.6);opacity:0}}
@@ -99,10 +101,12 @@ function setRoute(segs) {
   var all = [].concat.apply([], segs);
   if (!all.length) return;
   var first = all[0], last = all[all.length - 1];
-  if (!startMarker) startMarker = new maplibregl.Marker({ element: el('start') }).addTo(map);
-  startMarker.setLngLat([first[1], first[0]]);
-  if (!nowMarker) nowMarker = new maplibregl.Marker({ element: el('now') }).addTo(map);
-  nowMarker.setLngLat([last[1], last[0]]);
+  // A marker needs its position before addTo (MapLibre 4 throws otherwise, which used to
+  // stop the rest of this function: no centring, no following).
+  if (!startMarker) startMarker = new maplibregl.Marker({ element: el('start') }).setLngLat([first[1], first[0]]).addTo(map);
+  else startMarker.setLngLat([first[1], first[0]]);
+  if (!nowMarker) nowMarker = new maplibregl.Marker({ element: el('now') }).setLngLat([last[1], last[0]]).addTo(map);
+  else nowMarker.setLngLat([last[1], last[0]]);
   var b = new maplibregl.LngLatBounds([first[1], first[0]], [first[1], first[0]]);
   all.forEach(function (p) { b.extend([p[1], p[0]]); });
   lastBounds = b;
@@ -116,10 +120,17 @@ function setRoute(segs) {
   }
 }
 function setMe(lat, lng) {
-  if (!meMarker) { var d = document.createElement('div'); d.className = 'me'; meMarker = new maplibregl.Marker({ element: d }).addTo(map); }
-  meMarker.setLngLat([lng, lat]);
+  if (!meMarker) { var d = document.createElement('div'); d.className = 'me'; meMarker = new maplibregl.Marker({ element: d }).setLngLat([lng, lat]).addTo(map); }
+  else meMarker.setLngLat([lng, lat]);
   if (!placed) { placed = true; map.jumpTo({ center: [lng, lat], zoom: 16 }); }
   else if (follow && !touching) map.easeTo({ center: [lng, lat], duration: 600 });
+}
+var restMarkers = [];
+function setStops(list) {
+  restMarkers.forEach(function (m) { m.remove(); });
+  restMarkers = (list || []).map(function (s) {
+    return new maplibregl.Marker({ element: el('rest') }).setLngLat([s[1], s[0]]).addTo(map);
+  });
 }
 function recenter() {
   follow = LIVE;
@@ -132,7 +143,7 @@ function recenter() {
 }
 </script></body></html>`;
 
-export default function RouteMap({ route, center, me, live = false, height = 260, style }) {
+export default function RouteMap({ route, center, me, stops, live = false, height = 260, style }) {
   const ref = useRef(null);
   // Bumped each time the page reports MapLibre is ready (also after a reload).
   const [ready, setReady] = useState(0);
@@ -169,6 +180,13 @@ export default function RouteMap({ route, center, me, live = false, height = 260
     run(`setRoute(${JSON.stringify(segs)});`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, route]);
+
+  const stopsKey = (stops || []).map((x) => `${x.lat},${x.lng}`).join('|');
+  useEffect(() => {
+    const list = (stops || []).filter((x) => Number.isFinite(x?.lat)).map((x) => [x.lat, x.lng]);
+    run(`setStops(${JSON.stringify(list)});`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, stopsKey]);
 
   const meKey = me ? `${me[0].toFixed(6)},${me[1].toFixed(6)}` : '';
   useEffect(() => {

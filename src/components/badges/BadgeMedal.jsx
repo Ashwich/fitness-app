@@ -5,6 +5,7 @@ import { Txt } from '../ui';
 import { Icon } from '../ui/Icon';
 
 const LOCKED = ['#EFEFEA', '#D3D3CC', '#8C8C86'];
+const ICONS = { streak: 'flame', goal: 'check', race: 'run', ride: 'cycle', steps: 'walk' };
 
 /** Rosette edge: a circle with soft scallops, like a stamped medal. */
 function rosette(cx, cy, r, points = 16, depth = 0.07) {
@@ -71,7 +72,7 @@ function BadgeMedal({ badge, earned = true, size = 88, progress = 0 }) {
         ) : null}
       </Svg>
       <View style={[StyleSheet.absoluteFill, styles.face]} pointerEvents="none">
-        <Icon name={badge.group === 'streak' ? 'flame' : 'walk'} size={size * 0.17} color={ink} strokeWidth={2.2} />
+        <Icon name={ICONS[badge.group] || 'walk'} size={size * 0.17} color={ink} strokeWidth={2.2} />
         <Txt style={{ color: ink, fontSize: size * 0.24, fontWeight: '800', letterSpacing: -0.5, lineHeight: size * 0.27 }}>
           {badge.big}
         </Txt>
@@ -79,6 +80,11 @@ function BadgeMedal({ badge, earned = true, size = 88, progress = 0 }) {
           {badge.small}
         </Txt>
       </View>
+      {earned && badge.repeat && badge.count > 1 ? (
+        <View style={[styles.count, { minWidth: size * 0.34, height: size * 0.26, borderRadius: size * 0.13 }]}>
+          <Txt style={{ color: '#D4F25A', fontSize: Math.max(9, size * 0.12), fontWeight: '800' }}>×{badge.count}</Txt>
+        </View>
+      ) : null}
       {!earned ? (
         <View style={[styles.lock, { width: size * 0.3, height: size * 0.3, borderRadius: size * 0.15 }]}>
           <Icon name="lock" size={size * 0.16} color="#FFFFFF" strokeWidth={2.2} />
@@ -92,6 +98,17 @@ export default memo(BadgeMedal);
 
 const styles = StyleSheet.create({
   face: { alignItems: 'center', justifyContent: 'center' },
+  count: {
+    position: 'absolute',
+    right: -2,
+    top: -2,
+    paddingHorizontal: 5,
+    backgroundColor: '#111111',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
   lock: {
     position: 'absolute',
     right: 0,

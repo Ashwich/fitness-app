@@ -284,7 +284,7 @@ struct CardioLockScreenView: View {
           .frame(maxWidth: 110, alignment: .trailing)
       }
       if state.waterDue {
-        Text("\(state.steps) steps · \(state.km) km · \(state.kcal) kcal")
+        Text(state.steps > 0 ? "\(state.steps) steps · \(state.km) km · \(state.kcal) kcal" : "\(state.km) km · \(state.kcal) kcal")
           .font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundColor(muted)
         CardioWaterRow(state: state)
       } else {

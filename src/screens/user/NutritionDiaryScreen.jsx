@@ -52,10 +52,8 @@ const MEAL_TYPES = {
   snacks: { label: 'Snacks', icon: 'nutrition-outline', color: colors.purple },
 };
 
+// Fitsera's own foods get no tag: only outside sources are named.
 const SOURCE_LABEL = {
-  fitsera: 'Fitsera',
-  'fitsera-db': 'Fitsera',
-  indb: 'Fitsera',
   usda: 'USDA',
   openfoodfacts: 'Packaged',
   recent: 'Recent',

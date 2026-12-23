@@ -70,3 +70,24 @@ export function stepKcal(steps, kg, heightCm) {
   const km = ((Number(steps) || 0) * strideM(heightCm)) / 1000;
   return 0.5 * (Number(kg) || 70) * km;
 }
+
+// Cycling [km/h, MET] (Compendium of Physical Activities, leisure to racing).
+const CYCLE = [
+  [0, 1.0],
+  [8, 3.5],
+  [14, 5.8],
+  [17.5, 6.8],
+  [20.5, 8.0],
+  [24, 10.0],
+  [28, 12.0],
+  [32, 15.8],
+];
+
+/** Active kcal for riding `km` in `sec` seconds of moving time. */
+export function cycleKcal({ km, sec, kg }) {
+  const hours = (Number(sec) || 0) / 3600;
+  const dist = Number(km) || 0;
+  if (hours <= 0 || dist <= 0) return 0;
+  const kmh = Math.min(dist / hours, 45);
+  return Math.max(0, interpolate(CYCLE, kmh) - 1) * (Number(kg) || 70) * hours;
+}

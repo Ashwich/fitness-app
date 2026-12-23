@@ -155,7 +155,8 @@ object CardioNotifier {
     }
 
     val title = "${s.kind} ${if (s.paused) "paused" else "in progress"}"
-    val sub = "${number(s.steps)} steps · ${s.km} km · ${s.kcal} kcal"
+    // Rides have no steps.
+    val sub = if (s.steps > 0) "${number(s.steps)} steps · ${s.km} km · ${s.kcal} kcal" else "${s.km} km · ${s.kcal} kcal"
     val nowElapsed = if (s.paused) s.elapsedSec * 1000 else System.currentTimeMillis() - s.timerStart.toLong()
     val base = SystemClock.elapsedRealtime() - nowElapsed.coerceAtLeast(0)
 
